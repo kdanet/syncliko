@@ -4,6 +4,58 @@ Each release on [GitHub Releases](https://github.com/kdanet/syncliko/releases) c
 `Syncliko.apk` (Android) and `SHA256SUMS`. `scripts/release.sh` takes the release notes from the matching section
 below.
 
+## 0.4.0 — 2026-12-23
+
+**Both apps**
+
+- An old copy no longer comes back. After a reconnect, or when Syncliko was opened on the phone, a clip delivered long
+  ago could overwrite what you had copied since. If both devices copied something while apart, the newer copy wins.
+- Recent: search, pinned clips, and Undo after Delete and Clear. Copies marked as secret show as "Password or code"
+  until you reveal them (can be turned off).
+- Pausing one device shows on the other: it says "paused" instead of "sent".
+- Photos keep their rotation, and JPEG and PNG images are sent as they are instead of being converted first.
+- A phone that was unpaired only on its side can be paired again; before, the Mac refused it every time.
+- Copying a password again from Recent keeps its secret mark, and so do images marked as secret.
+- Much less memory for history with many images, and long texts no longer make the list stutter.
+
+**Mac**
+
+- Point at a clip to open its link or image, pin it or delete it. ⌘F searches (arrow keys and Return pick a result),
+  ⌘1–⌘9 copy one of the first nine clips.
+- Settings has a Recent tab, so history stays within reach with the menu bar icon hidden, and a choice of how many
+  clips to keep.
+- Copying a file in Finder no longer sends its icon to the phone.
+- The pairing window shows a code for downloading the Android app, can copy the pairing link, and offers to turn on what
+  syncing needs once a phone is paired. If the phone drops out, it says so instead of showing a used code.
+- The pairing request can't be accepted by an accidental Return any more.
+- Links that an app copies without a text version are synced. So is the first image when several files are copied.
+- The Tailscale name of the Mac reaches the phone (it was never found before).
+- The menu bar icon dims while paused. ⌘W and Esc close windows.
+- An update that was found is remembered after a restart, and can be put off with Later.
+- The history folder is readable only by you. The clipboard isn't checked at all while syncing is paused or no device is
+  paired.
+
+**Android**
+
+- Pairing works on phones with a "+" in their name (Galaxy S24+, Tab S9+); it always failed before.
+- Android 12: scanning a code no longer crashes, and images are sent.
+- Copying the same text again sends it again. "Copy link address", "Copy image" and similar menu items are recognised,
+  and a message that happens to contain "copied" no longer triggers a read.
+- "Send to Mac" on selected text isn't overwritten by the phone's old clipboard.
+- Large images get through on slow connections instead of starting over every 15 seconds.
+- Long texts from the Mac (over about 1 MB) reach the clipboard.
+- Cancel really cancels pairing, and pairing with another Mac shows the code to compare.
+- Opening the app sends only what you copied in the last 10 minutes. The Send clipboard button sends anything.
+- Clear messages: too large, nothing to send, not paired, code expired, nobody confirmed. Recent shows a copy as waiting
+  until the Mac has confirmed it, and as "Not sent" if it never got there.
+- The status card no longer flickers while the Mac is away. Better support for TalkBack and large fonts.
+- Fixed crashes when the Mac hangs up right after connecting and when the Keystore isn't available.
+- If Android loses the phone's security key, for example after a system update, Syncliko says so and pairing again makes a
+  new one. Before, it kept connecting forever, and pairing again didn't always help.
+- Opening a pairing link asks for local network access first (Android 17); without it pairing just failed. A link that
+  has been used isn't offered again after an update.
+- Advanced mode shows that it's on as soon as you allow log access, not after the first copy.
+
 ## 0.3.4 — 2026-11-15
 
 **Mac**

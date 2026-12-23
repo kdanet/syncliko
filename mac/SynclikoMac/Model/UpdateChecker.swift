@@ -8,7 +8,7 @@ import Observation
 @MainActor
 @Observable
 final class UpdateChecker {
-    struct Update: Equatable {
+    struct Update: Equatable, Codable {
         let version: String
         let page: URL
         let download: URL?
@@ -17,7 +17,22 @@ final class UpdateChecker {
     static let repository = "kdanet/syncliko"
     static var releasesPage: URL { URL(string: "https://github.com/\(repository)/releases")! }
 
-    private(set) var available: Update?
+    /// Remembered between launches, so quitting Syncliko doesn't hide a found update until the next check.
+    private(set) var available: Update? {
+        didSet {
+            guard enabled, available != oldValue else { return }
+            UserDefaults.standard.set(available.flatMap { try? JSONEncoder().encode($0) }, forKey: "availableUpdate")
+        }
+    }
+    /// The version the user answered "Later" to. Settings still offers it; the menu stays quiet until the next one.
+    private var postponedVersion: String?
+    var isPostponed: Bool { available != nil && available?.version == postponedVersion }
+
+    func postpone() {
+        postponedVersion = available?.version
+        if enabled { UserDefaults.standard.set(postponedVersion, forKey: "postponedUpdate") }
+    }
+
     private(set) var lastChecked: Date?
     private(set) var checking = false
     private(set) var failed = false
@@ -41,13 +56,18 @@ final class UpdateChecker {
         automatic = enabled ? (UserDefaults.standard.object(forKey: "checkForUpdates") as? Bool ?? true) : false
         lastChecked = enabled ? UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date : nil
         guard enabled else { return }
+        postponedVersion = UserDefaults.standard.string(forKey: "postponedUpdate")
+        if let data = UserDefaults.standard.data(forKey: "availableUpdate"),
+           let saved = try? JSONDecoder().decode(Update.self, from: data), Self.isVersion(saved.version, newerThan: currentVersion) {
+            available = saved
+        }
         // Shortly after launch, then hourly; each tick checks only if a check is due.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(20))
             await self.checkIfDue()
         }
         let timer = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { Task { await self?.checkIfDue() } }
+            MainActor.assumeIsolated { _ = Task { await self?.checkIfDue() } }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer

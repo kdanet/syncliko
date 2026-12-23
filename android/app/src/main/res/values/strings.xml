@@ -19,9 +19,8 @@
     <string name="pair_confirm_title">Confirm on your Mac</string>
     <string name="pair_confirm_body">Check that %1$s shows the same code, then click “Pair” there.</string>
     <string name="pair_failed_title">Couldn’t pair</string>
-    <string name="pair_scan_again">Scan again</string>
     <string name="pair_error_not_code">That isn’t a Syncliko pairing code.</string>
-    <string name="pair_error_scanner">Couldn’t open the QR scanner (%1$s). Scan the code with the Camera app instead, or copy the pairing link and tap “Paste pairing link”.</string>
+    <string name="pair_error_scanner">Couldn’t open the QR scanner (%1$s). Scan the code with the Camera app instead, or click “Copy Link” on the Mac, send it to this phone and tap “%2$s”.</string>
     <string name="pair_error_rejected">Pairing was declined on the Mac.</string>
     <string name="pair_error_certificate">The Mac’s certificate doesn’t match the QR code. Open a new code on the Mac and try again.</string>
     <string name="pair_error_unreachable">Can’t reach the Mac. Make sure both devices are on the same Wi-Fi or connected through Tailscale.</string>
@@ -47,18 +46,18 @@
     <string name="problem_forgot_body">The phone was probably removed on the Mac. Pair again to continue syncing.</string>
     <string name="problem_identity_title">%1$s has a new identity</string>
     <string name="problem_identity_body">The Mac’s certificate changed, for example after a reinstall. Pair again to trust it.</string>
+    <string name="problem_key_title">This phone’s security key stopped working</string>
+    <string name="problem_key_body">Android can no longer read it, for example after a system update. Pair again to make a new one.</string>
     <string name="action_pair_again">Pair again</string>
 
     <!-- Home: automatic sending -->
     <string name="auto_title">Automatic sending</string>
-    <string name="auto_state_pro">On · Pro mode</string>
-    <string name="auto_state_standard">On · Standard mode</string>
+    <string name="auto_state_pro">On · Advanced mode</string>
+    <string name="auto_state_standard">On</string>
     <string name="auto_state_off">Off</string>
     <string name="auto_state_needs_setup">One step left</string>
-    <string name="auto_body_active">Everything you copy goes to your Mac instantly.</string>
     <string name="auto_body_setup">Allow Syncliko in Accessibility settings, and everything you copy goes to your Mac by itself.</string>
     <string name="auto_body_off">You can still send with one tap: the selection menu, Share or the tile.</string>
-    <string name="action_set_up">Set up</string>
 
     <!-- Home: manual sending -->
     <string name="how_title">Ways to send by hand</string>
@@ -95,7 +94,7 @@
 
     <!-- Send results -->
     <string name="send_sent">Sent to %1$s</string>
-    <string name="send_queued">%1$s is offline. It will get it when it reconnects</string>
+    <string name="send_queued">%1$s is offline. It gets this if it reconnects within 2 minutes</string>
     <string name="send_nothing">Clipboard is empty</string>
     <string name="send_duplicate">Already on %1$s</string>
     <string name="send_paused">Syncing is paused</string>
@@ -108,13 +107,11 @@
     <string name="mode_standard_title">Automatic</string>
     <string name="mode_standard_body">Uses Accessibility to notice the moment you tap “Copy”. It doesn’t read your screen. Works in most apps.</string>
     <string name="mode_standard_action">Open Accessibility settings</string>
-    <string name="mode_standard_hint">Find “Syncliko automatic sending” (on Samsung: Installed apps) and turn it on. If the switch is greyed out, open App info → ⋮ → Allow restricted settings, then try again.</string>
-    <string name="action_app_info">App info</string>
     <string name="mode_pro_title">Advanced · needs a computer</string>
     <string name="mode_pro_body">The most reliable: catches every copy in every app. One-time setup from a computer.</string>
     <string name="mode_pro_step_overlay">Allow “Display over other apps”</string>
     <string name="mode_pro_step_overlay_done">“Display over other apps” is allowed</string>
-    <string name="mode_pro_step_overlay_a11y">Not needed while Standard mode is on</string>
+    <string name="mode_pro_step_overlay_a11y">“Display over other apps” isn’t needed while the mode above is on</string>
     <string name="mode_pro_step_adb">Connect the phone to a computer with ADB and run:</string>
     <string name="mode_pro_copy">Copy command</string>
     <string name="mode_pro_copied">Command copied</string>
@@ -122,7 +119,7 @@
     <string name="mode_pro_pending">Android hasn’t confirmed access to device logs yet. If it asked, choose “Allow”. Didn’t see the prompt? Request it again.</string>
     <string name="mode_pro_request">Request access again</string>
     <string name="mode_state_pending">Needs approval</string>
-    <string name="auto_state_pro_pending">Pro mode · waiting for log access</string>
+    <string name="auto_state_pro_pending">Advanced mode · waiting for log access</string>
     <string name="mode_state_active">Active</string>
     <string name="mode_state_ready">Ready</string>
     <string name="mode_state_off">Not set up</string>
@@ -157,13 +154,12 @@
     <string name="notif_connecting">Connecting to %1$s…</string>
     <string name="notif_paused">Syncing paused</string>
     <string name="notif_auto_on">Copies are sent automatically</string>
-    <string name="notif_auto_off">Tap “Send clipboard” to send a copy</string>
+    <string name="notif_auto_off">Tap “%1$s” to send a copy</string>
     <string name="notif_problem">Pair again in Syncliko</string>
     <string name="tile_not_paired">Not paired</string>
     <string name="tile_offline">Offline</string>
     <string name="action_pause">Pause</string>
     <string name="action_pair">Pair</string>
-    <string name="action_continue">Continue</string>
     <string name="action_finish_setup">Finish setup</string>
     <string name="pair_try_again">Try again</string>
     <string name="notif_pro_pending">Open Syncliko to resume automatic sending</string>
@@ -177,7 +173,6 @@
     <string name="setup_autostart_sub">%1$s closes background apps. Let Syncliko start and run in the background.</string>
     <string name="setup_restricted">Background use is restricted</string>
     <string name="setup_restricted_sub">Syncliko can’t stay connected. Set battery usage to Unrestricted.</string>
-    <string name="mode_badge_recommended">Recommended</string>
     <string name="advanced_title">For power users</string>
     <string name="a11y_explain_title">What Syncliko can see</string>
     <string name="a11y_explain_body">Android warns that accessibility apps can see your screen and control the phone. Syncliko only listens for the moment you tap “Copy” or a “Copied” message appears, then reads the clipboard. It doesn’t read text on screen, doesn’t tap anything, and sends data only to your Mac.</string>
@@ -193,4 +188,45 @@
     <string name="alert_channel">Problems that need you</string>
     <string name="alert_title">Syncliko lost %1$s</string>
     <string name="notif_setting_hosted">Not shown: while automatic sending (accessibility) is on, Android keeps Syncliko running without it.</string>
+
+    <!-- Pairing problems -->
+    <string name="pair_error_not_confirmed">Nobody confirmed on the Mac in time. Open a new code and try again.</string>
+    <string name="pair_error_lost">The connection to the Mac was lost. Try again.</string>
+    <!-- What happened to a copy -->
+    <string name="send_unsupported">Only text and images can be sent</string>
+    <string name="send_not_paired">Pair Syncliko with your Mac first</string>
+    <string name="send_paused_on_mac">Not sent: syncing is paused on %1$s</string>
+    <string name="status_paused_on_mac">Paused on %1$s</string>
+    <string name="status_paused_on_mac_body">Resume syncing in Syncliko on the Mac</string>
+    <string name="status_pair_again_hint">Pair again to reconnect</string>
+    <!-- Recent -->
+    <string name="history_pinned">Pinned</string>
+    <string name="history_pin">Pin</string>
+    <string name="history_unpin">Unpin</string>
+    <string name="history_open">Open link</string>
+    <string name="history_show">Show</string>
+    <string name="history_hide">Hide</string>
+    <string name="history_secret">Password or code</string>
+    <string name="history_blank">Blank text</string>
+    <string name="history_not_delivered">Not sent</string>
+    <string name="history_cleared">Recent cleared</string>
+    <string name="history_deleted">Deleted</string>
+    <string name="action_undo">Undo</string>
+    <string name="history_copy_failed">Android couldn’t take this copy</string>
+    <string name="history_search">Search</string>
+    <string name="history_search_hint">Search clips</string>
+    <string name="history_search_close">Close search</string>
+    <string name="history_nothing_found">Nothing found</string>
+    <string name="hide_secrets">Hide passwords in Recent</string>
+    <string name="hide_secrets_sub">Copies marked as secret show as “Password or code” until you reveal them</string>
+    <!-- Accessibility -->
+    <string name="state_done">Done</string>
+    <string name="state_todo">Not done yet</string>
+    <string name="state_expanded">Expanded</string>
+    <string name="state_collapsed">Collapsed</string>
+    <string name="setup_notifications_sub_hosted">So Syncliko can tell you when the Mac needs pairing again</string>
+    <string name="action_dismiss">Not now</string>
+    <string name="history_waiting">Waiting for the Mac</string>
+    <string name="history_open_failed">No app here can open this link</string>
+    <string name="pair_error_already_known">The Mac still has this phone in its list. Remove it there (Settings → Devices), or update Syncliko on the Mac, and try again.</string>
 </resources>

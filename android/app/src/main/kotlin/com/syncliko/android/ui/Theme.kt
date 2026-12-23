@@ -18,15 +18,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-// Syncliko palette: an indigo → violet brand (tonal values from a Material 3 palette built on
-// seed #5C6BFF), so light and dark themes keep proper contrast without relying on the wallpaper.
+// Syncliko palette: the cobalt of the app icon over Material 3 neutrals, so light and dark themes keep proper
+// contrast without relying on the wallpaper.
 
 private val LightScheme = lightColorScheme(
-    primary = Color(0xFF4A56D1),
+    primary = Color(0xFF2D4DF2),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFDFE0FF),
-    onPrimaryContainer = Color(0xFF000D61),
-    inversePrimary = Color(0xFFBCC2FF),
+    primaryContainer = Color(0xFFDDE1FF),
+    onPrimaryContainer = Color(0xFF00115A),
+    inversePrimary = Color(0xFFB9C3FF),
     secondary = Color(0xFF5B5D72),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFE0E0F9),
@@ -45,7 +45,7 @@ private val LightScheme = lightColorScheme(
     onSurface = Color(0xFF1B1B21),
     surfaceVariant = Color(0xFFE3E1EC),
     onSurfaceVariant = Color(0xFF46464F),
-    surfaceTint = Color(0xFF4A56D1),
+    surfaceTint = Color(0xFF2D4DF2),
     inverseSurface = Color(0xFF303036),
     inverseOnSurface = Color(0xFFF2EFF7),
     outline = Color(0xFF777680),
@@ -61,11 +61,11 @@ private val LightScheme = lightColorScheme(
 )
 
 private val DarkScheme = darkColorScheme(
-    primary = Color(0xFFBCC2FF),
-    onPrimary = Color(0xFF1A2591),
-    primaryContainer = Color(0xFF323DB8),
-    onPrimaryContainer = Color(0xFFDFE0FF),
-    inversePrimary = Color(0xFF4A56D1),
+    primary = Color(0xFFB9C3FF),
+    onPrimary = Color(0xFF00218F),
+    primaryContainer = Color(0xFF1F3BDB),
+    onPrimaryContainer = Color(0xFFDDE1FF),
+    inversePrimary = Color(0xFF2D4DF2),
     secondary = Color(0xFFC4C4DD),
     onSecondary = Color(0xFF2D2F42),
     secondaryContainer = Color(0xFF434559),
@@ -84,7 +84,7 @@ private val DarkScheme = darkColorScheme(
     onSurface = Color(0xFFE4E1E9),
     surfaceVariant = Color(0xFF46464F),
     onSurfaceVariant = Color(0xFFC7C5D0),
-    surfaceTint = Color(0xFFBCC2FF),
+    surfaceTint = Color(0xFFB9C3FF),
     inverseSurface = Color(0xFFE4E1E9),
     inverseOnSurface = Color(0xFF303036),
     outline = Color(0xFF91909A),

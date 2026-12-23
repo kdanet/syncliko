@@ -53,8 +53,8 @@ public enum NetworkInterfaces {
     private static let refreshing = Mutex(false)
 
     /// Refreshes the cached MagicDNS name in the background (the `tailscale` CLI can hang; never call
-    /// it on a latency-sensitive queue). Safe to call often.
-    public static func refreshTailscaleName() {
+    /// it on a latency-sensitive queue). Safe to call often. `changed` runs if the name is a new one.
+    public static func refreshTailscaleName(changed: (@Sendable () -> Void)? = nil) {
         guard refreshing.withLock({ busy in
             if busy { return false }
             busy = true
@@ -62,13 +62,19 @@ public enum NetworkInterfaces {
         }) else { return }
         DispatchQueue.global(qos: .utility).async {
             let name = tailscaleDNSName(timeout: 2)
-            cachedTailscaleName.withLock { $0 = name }
+            let isNew = cachedTailscaleName.withLock { old in
+                defer { old = name }
+                return name != nil && old != name
+            }
             refreshing.withLock { $0 = false }
+            if isNew { changed?() }
         }
     }
 
-    /// MagicDNS name of this Mac, if the Tailscale app is installed and running.
+    /// MagicDNS name of this Mac, if the Tailscale app is installed and connected.
     public static func tailscaleDNSName(timeout: TimeInterval = 2) -> String? {
+        // Without a Tailscale address there's nothing to ask about, and asking could launch the app.
+        guard ipv4Addresses().contains(where: \.isTailscale) else { return nil }
         let candidates = [
             "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
             "/opt/homebrew/bin/tailscale",
@@ -78,6 +84,9 @@ public enum NetworkInterfaces {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = ["status", "--self", "--peers=false", "--json"]
+        // The binary inside Tailscale.app is the app itself; it acts as the command-line tool only when told to (or
+        // when it finds a terminal's variables, which a menu bar app doesn't have).
+        process.environment = ProcessInfo.processInfo.environment.merging(["TAILSCALE_BE_CLI": "1"]) { _, new in new }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice

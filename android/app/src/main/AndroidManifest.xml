@@ -48,9 +48,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Not exported: reads the clipboard for our tile and notification only. -->
+        <!-- Not exported: reads the clipboard for our tile and notification only. Both send activities handle
+             configuration changes themselves (there is nothing to redraw): unfolding the phone would otherwise
+             start them again and send twice. -->
         <activity
             android:name=".capture.ClipboardSendActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden|navigation|fontScale|locale|layoutDirection"
             android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
@@ -60,6 +63,7 @@
         <!-- Invisible activity: briefly takes focus to read the clipboard (Android 10+ rule), sends, finishes. -->
         <activity
             android:name=".capture.SendActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden|navigation|fontScale|locale|layoutDirection"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"

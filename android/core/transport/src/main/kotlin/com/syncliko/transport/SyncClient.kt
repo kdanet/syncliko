@@ -8,11 +8,17 @@ import com.syncliko.protocol.PairRequest
 import com.syncliko.protocol.PairResult
 import com.syncliko.protocol.PairingInvite
 import com.syncliko.protocol.ProtocolError
+import com.syncliko.protocol.SynclikoProtocol
 import com.syncliko.protocol.base64UrlEncode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,11 +31,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 import kotlin.random.Random
 
@@ -51,8 +59,28 @@ data class MacTarget(
 
 sealed interface PairOutcome {
     data class Paired(val target: MacTarget) : PairOutcome
-    data class Failed(val reason: String) : PairOutcome
+    /** [detail] is for the log only. */
+    data class Failed(val reason: PairFailure, val detail: String? = null) : PairOutcome
 }
+
+enum class PairFailure {
+    /** No address in the invite answered. */
+    UNREACHABLE,
+    /** Something answered with a certificate other than the one in the code. */
+    WRONG_CERTIFICATE,
+    /** The code is older than 5 minutes or was used already. */
+    EXPIRED,
+    /** A Mac with Syncliko 0.3 still has this phone in its list and doesn't pair with it a second time. */
+    ALREADY_KNOWN,
+    /** The user clicked Decline on the Mac. */
+    REJECTED,
+    /** Nobody confirmed on the Mac in time. */
+    NOT_CONFIRMED,
+    CONNECTION_LOST,
+}
+
+/** Why connecting fails, when it's something the user can fix by pairing again. */
+enum class ConnectionProblem { MAC_FORGOT_PHONE, MAC_IDENTITY_CHANGED }
 
 /**
  * Keeps one connection to the paired Mac alive: races all known endpoints ("happy eyeballs"),
@@ -60,7 +88,7 @@ sealed interface PairOutcome {
  */
 class SyncClient(
     private val identity: DeviceIdentity,
-    private val hello: Hello,
+    hello: Hello,
     private val scope: CoroutineScope,
     /** Extra endpoints found at connect time, e.g. Bonjour/NSD results. */
     private val discover: suspend () -> List<HostPort> = { emptyList() },
@@ -73,9 +101,10 @@ class SyncClient(
         data object Idle : State
         data class Connecting(val attempt: Int) : State
         data class Connected(val peer: Hello, val endpoint: HostPort) : State
-        data class Waiting(val retryInMs: Long, val error: String?) : State
+        data class Waiting(val retryInMs: Long, val error: String?, val problem: ConnectionProblem? = null) : State
     }
 
+    @Volatile private var hello = hello
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -89,7 +118,12 @@ class SyncClient(
     private val _undelivered = MutableSharedFlow<Clip>(extraBufferCapacity = 4)
     /** A clip we sent that the Mac never acknowledged before the connection dropped (re-send it). */
     val undelivered: SharedFlow<Clip> = _undelivered.asSharedFlow()
-    private val inFlight = java.util.concurrent.ConcurrentHashMap<String, Clip>()
+    /** The last clip sent and not acknowledged yet. Older ones don't matter: the newest copy wins. */
+    private val inFlight = AtomicReference<Clip?>(null)
+
+    private val _delivered = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    /** Ids of our clips the Mac confirmed. Until then "sent" only means "on its way". */
+    val delivered: SharedFlow<String> = _delivered.asSharedFlow()
 
     private val _latestRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     /** The Mac asked for our most recent clip (sent after it reconnects). */
@@ -103,6 +137,12 @@ class SyncClient(
 
     @Synchronized
     fun start(target: MacTarget) {
+        val previous = this.target
+        if (previous != null && !previous.fingerprint.contentEquals(target.fingerprint)) {
+            // Another Mac: the open connection and the address that worked belong to the old one.
+            stop()
+            lastGood = null
+        }
         this.target = target
         if (loop?.isActive == true) {
             reconnectNow()
@@ -141,13 +181,23 @@ class SyncClient(
         wake.trySend(Unit)
     }
 
-    /** Sends a clip if connected. Returns false when offline. */
+    /** Sends a clip if connected. Returns false when offline, or when syncing is paused on the Mac. */
     fun send(clip: Clip): Boolean {
         val s = session ?: return false
-        if (_state.value !is State.Connected) return false
-        if (!s.send(clip)) return false
-        inFlight[clip.id] = clip
-        return true
+        val connected = _state.value as? State.Connected ?: return false
+        if (connected.peer.paused == true) return false
+        // Noted before sending: the ack can arrive before this function returns.
+        val previous = inFlight.getAndSet(clip)
+        if (s.send(clip)) return true
+        inFlight.compareAndSet(clip, previous)
+        return false
+    }
+
+    /** Tells the Mac whether this phone takes clips right now, so it doesn't report copies as delivered. */
+    fun setPaused(paused: Boolean) {
+        if ((hello.paused ?: false) == paused) return
+        hello = hello.copy(paused = paused)
+        if (_state.value is State.Connected) session?.send(Message.HelloMsg(hello))
     }
 
     fun requestLatest() {
@@ -156,53 +206,112 @@ class SyncClient(
 
     private suspend fun runLoop() {
         var attempt = 0
-        var backoff = 500L
+        var backoff = MIN_BACKOFF_MS
         while (scope.isActive) {
-            val target = target ?: return
             attempt++
             _state.value = State.Connecting(attempt)
             var error: String? = null
+            var problem: ConnectionProblem? = null
+            // Failures that can't fix themselves are retried rarely instead of waking the radio every 30 s;
+            // the user can still reconnect from the app.
+            var fatal = false
             try {
-                val candidates = (listOfNotNull(lastGood) + discover() + target.endpoints).distinctBy { it.host to it.port }
-                val (socket, endpoint) = race(scope, identity, candidates, target.fingerprint)
+                val (socket, endpoint) = connect()
                 val s = Session(socket, scope, clock, onFrame)
                 session = s
-                s.send(Message.HelloMsg(hello))
-                val (connected, closeReason) = runSession(s, endpoint)
+                val introduction = hello
+                s.send(Message.HelloMsg(introduction))
+                val startedAt = clock()
+                val (connected, closeReason) = runSession(s, endpoint, introduction)
                 if (connected) {
-                    lastGood = endpoint
                     attempt = 0
-                    backoff = 500L
+                    // A connection that dies right after it's made must not turn into a reconnect storm.
+                    if (clock() - startedAt > STABLE_MS) backoff = MIN_BACKOFF_MS
                 } else {
                     // Closed before the hello exchange: with TLS 1.3 the Mac rejects an unknown client
                     // certificate only after the handshake, so its alert surfaces here.
                     error = closeReason ?: "closed before hello"
+                    if (isRejection(error)) {
+                        problem = ConnectionProblem.MAC_FORGOT_PHONE
+                        fatal = true
+                    }
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (e.isPinMismatch()) "This Mac's identity changed. Pair again." else (e.message ?: e.javaClass.simpleName)
+                error = e.message ?: e.javaClass.simpleName
+                if (e.isPinMismatch()) {
+                    // One stale address may simply belong to another Mac now. It's the Mac itself that changed when
+                    // every address says so, or when nothing better turns up for a while.
+                    fatal = (e as? RaceFailedException)?.allMismatched ?: true
+                    if (fatal || attempt >= 3) problem = ConnectionProblem.MAC_IDENTITY_CHANGED
+                } else if (isRejection(error)) {
+                    problem = ConnectionProblem.MAC_FORGOT_PHONE
+                    fatal = true
+                }
             } finally {
                 session?.close()
                 session = null
-                // Anything the Mac didn't acknowledge goes back to the app to be re-sent.
-                inFlight.values.maxByOrNull { it.header.createdAt }?.let { _undelivered.tryEmit(it) }
-                inFlight.clear()
+                // A clip the Mac didn't acknowledge goes back to the app to be re-sent.
+                inFlight.getAndSet(null)?.let { _undelivered.tryEmit(it) }
             }
-            // Failures that can't fix themselves (Mac forgot us, identity changed) are retried rarely,
-            // instead of waking the radio every 30 s; the user can still reconnect from the app.
-            val fatal = error?.lowercase()?.let { "identity changed" in it || "unauthorized" in it || "certificate" in it || "bad_certificate" in it } == true
-            if (fatal) backoff = 15 * 60_000L
-            val jitter = (backoff * 0.2 * (Random.nextDouble() * 2 - 1)).toLong()
-            val waitMs = backoff + jitter
-            _state.value = State.Waiting(waitMs, error)
+            val base = if (fatal) FATAL_BACKOFF_MS else backoff
+            val waitMs = base + (base * 0.2 * (Random.nextDouble() * 2 - 1)).toLong()
+            _state.value = State.Waiting(waitMs, error, problem)
             withTimeoutOrNull(waitMs) { wake.receive() }
-            if (!fatal) backoff = (backoff * 2).coerceAtMost(30_000L)
+            backoff = if (fatal) MIN_BACKOFF_MS else (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
         }
     }
 
+    private fun isRejection(reason: String): Boolean {
+        val r = reason.lowercase()
+        return "unauthorized" in r || "certificate" in r || ("alert" in r && "close" !in r)
+    }
+
+    /** Everywhere the Mac might be, best guess first. */
+    private suspend fun candidates(): List<HostPort> {
+        val target = target ?: return emptyList()
+        // The Mac may have moved back to its usual port. Bonjour tells on the local network, but not over Tailscale.
+        val usualPort = target.endpoints.filter { it.kind == Endpoint.Kind.TAILSCALE && it.port != SynclikoProtocol.DEFAULT_PORT }
+            .map { it.copy(port = SynclikoProtocol.DEFAULT_PORT) }.take(2)
+        return (listOfNotNull(lastGood) + discover() + target.endpoints + usualPort).distinctBy { it.host to it.port }
+    }
+
+    /**
+     * Races all candidates. If an address turns up meanwhile (Bonjour found the Mac, the network changed), starts over
+     * with it instead of waiting for the old ones to time out.
+     */
+    private suspend fun connect(): Pair<SSLSocket, HostPort> = supervisorScope {
+        var known = candidates()
+        var attempt = async { race(scope, identity, known, requireNotNull(target).fingerprint) }
+        var woken = false
+        while (true) {
+            val connected = try {
+                select<Pair<SSLSocket, HostPort>?> {
+                    attempt.onAwait { it }
+                    wake.onReceive { null }
+                }
+            } catch (e: IOException) {
+                // Someone asked to reconnect while this attempt was running, maybe because the network just came
+                // back. Its failure says nothing about now, so the next one doesn't wait.
+                if (woken) wake.trySend(Unit)
+                throw e
+            }
+            if (connected != null) return@supervisorScope connected
+            woken = true
+            val current = candidates()
+            val fresh = current.filter { c -> known.none { it.host == c.host && it.port == c.port } }
+            if (fresh.isEmpty()) continue
+            attempt.cancel()
+            known = fresh + current.filter { it !in fresh }
+            attempt = async { race(scope, identity, known, requireNotNull(target).fingerprint) }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        awaitCancellation()
+    }
+
     /** Pumps events until the session closes. Returns whether the hello exchange completed, and why it closed. */
-    private suspend fun runSession(s: Session, endpoint: HostPort): Pair<Boolean, String?> {
+    private suspend fun runSession(s: Session, endpoint: HostPort, introduction: Hello): Pair<Boolean, String?> {
         var connected = false
         var closeReason: String? = null
         s.events.collect { event ->
@@ -210,18 +319,32 @@ class SyncClient(
                 is Session.Event.ClipReceived -> _clips.emit(event.clip)
                 is Session.Event.Received -> when (val m = event.message) {
                     is Message.HelloMsg -> {
-                        if (m.hello.protocolVersion != com.syncliko.protocol.SynclikoProtocol.VERSION) {
+                        if (m.hello.protocolVersion != SynclikoProtocol.VERSION) {
                             s.close("incompatible protocol version ${m.hello.protocolVersion}")
                             return@collect
                         }
+                        val first = !connected
                         connected = true
+                        lastGood = endpoint
                         _state.value = State.Connected(m.hello, endpoint)
-                        // Fetch a clip copied on the Mac while we were offline.
-                        runCatching { s.send(Message.RequestLatest) }
+                        // Fetch a clip copied on the Mac while we were offline. (A later hello only updates its state.)
+                        if (first) {
+                            // Paused or resumed while the connection was being made: setPaused didn't send it then.
+                            if (hello != introduction) s.send(Message.HelloMsg(hello))
+                            s.send(Message.RequestLatest)
+                        }
                     }
-                    is Message.EndpointsMsg -> _endpoints.emit(m.endpoints.endpoints.map { HostPort(it.host, it.port, it.kind) })
+                    is Message.EndpointsMsg -> {
+                        val endpoints = m.endpoints.endpoints.map { HostPort(it.host, it.port, it.kind) }
+                        // For the next reconnect of this very loop, too: the phone may leave Wi-Fi in a minute.
+                        target = target?.let { t -> t.copy(endpoints = (endpoints + t.endpoints).distinctBy { it.host to it.port }.take(MAX_ENDPOINTS)) }
+                        _endpoints.emit(endpoints)
+                    }
                     Message.RequestLatest -> _latestRequests.emit(Unit)
-                    is Message.AckMsg -> inFlight.remove(m.ack.id)
+                    is Message.AckMsg -> {
+                        inFlight.get()?.let { if (it.id == m.ack.id) inFlight.compareAndSet(it, null) }
+                        _delivered.emit(m.ack.id)
+                    }
                     is Message.ErrorMsg -> if (m.error.code == ProtocolError.Code.UNAUTHORIZED) s.close("unauthorized: Mac doesn't trust this certificate")
                     else -> Unit
                 }
@@ -232,6 +355,16 @@ class SyncClient(
     }
 
     companion object {
+        const val MAX_ENDPOINTS = 8
+        private const val MIN_BACKOFF_MS = 500L
+        private const val MAX_BACKOFF_MS = 30_000L
+        private const val FATAL_BACKOFF_MS = 15 * 60_000L
+        private const val STABLE_MS = 10_000L
+        private const val REFUSAL_MS = 700L
+
+        /** Neither a result nor a failure: the Mac hung up. */
+        private class Reply(val result: PairResult?, val failure: PairFailure?, val detail: String?)
+
         /**
          * Pairs with the Mac from a scanned invite. Suspends until the user confirms on the Mac
          * (up to [confirmTimeoutMs]).
@@ -247,37 +380,48 @@ class SyncClient(
             val candidates = invite.hosts.map { HostPort(it, invite.port, if (it.startsWith("100.") || it.endsWith(".ts.net")) Endpoint.Kind.TAILSCALE else Endpoint.Kind.LAN) }
             val (socket, endpoint) = try {
                 race(scope, identity, candidates, invite.fingerprint)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                return PairOutcome.Failed(if (e.isPinMismatch()) "The Mac's certificate doesn't match the QR code." else "Can't reach the Mac: ${e.message}")
+                return PairOutcome.Failed(if (e.isPinMismatch()) PairFailure.WRONG_CERTIFICATE else PairFailure.UNREACHABLE, e.message)
             }
             val session = Session(socket, scope)
+            var pending: Deferred<Reply>? = null
             try {
                 session.send(Message.PairRequestMsg(PairRequest(hello.deviceId, hello.deviceName, hello.platform, base64UrlEncode(invite.token))))
-                onWaitingForConfirmation()
-                val reply = withTimeout(confirmTimeoutMs) {
-                    session.events.mapNotNull { event ->
-                        when (event) {
-                            is Session.Event.Received -> when (val m = event.message) {
-                                is Message.PairResultMsg -> m.result
-                                is Message.ErrorMsg -> PairResult(false, "", "", m.error.message.ifEmpty { m.error.code.name })
-                                else -> null
-                            }
-                            is Session.Event.Closed -> PairResult(false, "", "", event.reason ?: "connection closed")
+                val reply = session.events.mapNotNull { event ->
+                    when (event) {
+                        is Session.Event.Received -> when (val m = event.message) {
+                            is Message.PairResultMsg -> Reply(m.result, if (m.result.accepted) null else PairFailure.REJECTED, m.result.reason)
+                            is Message.ErrorMsg -> Reply(null, when (m.error.code) {
+                                ProtocolError.Code.BAD_TOKEN, ProtocolError.Code.PAIRING_CLOSED -> PairFailure.EXPIRED
+                                ProtocolError.Code.UNAUTHORIZED -> PairFailure.ALREADY_KNOWN
+                                else -> PairFailure.CONNECTION_LOST
+                            }, m.error.message)
                             else -> null
                         }
-                    }.first()
+                        is Session.Event.Closed -> Reply(null, null, event.reason)
+                        else -> null
+                    }
                 }
-                if (!reply.accepted) return PairOutcome.Failed(reply.reason ?: "rejected")
+                // Without an open pairing window the Mac refuses our certificate. With TLS 1.3 we learn that only after
+                // the handshake, as a closed connection, so give it a moment before asking the user to compare codes.
+                val answers = scope.async { reply.first() }.also { pending = it }
+                val early = withTimeoutOrNull(REFUSAL_MS) { answers.await() }
+                if (early != null && early.result == null && early.failure == null) return PairOutcome.Failed(PairFailure.EXPIRED, early.detail)
+                if (early == null) onWaitingForConfirmation()
+                val answer = early ?: withTimeoutOrNull(confirmTimeoutMs) { answers.await() } ?: return PairOutcome.Failed(PairFailure.NOT_CONFIRMED)
+                val result = answer.result?.takeIf { it.accepted } ?: return PairOutcome.Failed(answer.failure ?: PairFailure.CONNECTION_LOST, answer.detail)
                 val hosts = (listOf(endpoint) + candidates).distinct()
-                return PairOutcome.Paired(MacTarget(invite.deviceId, reply.deviceName.ifEmpty { invite.deviceName }, invite.fingerprint, hosts))
-            } catch (e: Exception) {
-                return PairOutcome.Failed(e.message ?: "pairing failed")
+                return PairOutcome.Paired(MacTarget(invite.deviceId, result.deviceName.ifEmpty { invite.deviceName }, invite.fingerprint, hosts))
             } finally {
+                pending?.cancel()
                 session.close("pairing done")
             }
         }
 
         /** Connects to all candidates (staggered by 250 ms); the first completed TLS handshake wins. */
+        @OptIn(ExperimentalCoroutinesApi::class) // getCompleted, to close a socket nobody will take
         internal suspend fun race(
             scope: CoroutineScope,
             identity: DeviceIdentity,
@@ -294,24 +438,29 @@ class SyncClient(
                     if (winner.isCompleted) return@launch
                     try {
                         val socket = Tls.connect(identity, candidate.host, candidate.port, fingerprint)
-                        if (!winner.complete(socket to candidate)) socket.close()
+                        if (!winner.complete(socket to candidate)) runCatching { socket.close() }
                     } catch (e: Exception) {
                         errors += e
-                        if (remaining.decrementAndGet() == 0) {
-                            winner.completeExceptionally(errors.firstOrNull { it.isPinMismatch() } ?: IOException(errors.joinToString("; ") { it.message ?: it.javaClass.simpleName }))
-                        }
+                        if (remaining.decrementAndGet() == 0) winner.completeExceptionally(RaceFailedException(errors.toList()))
                     }
                 }
             }
             try {
                 return winner.await()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                // We were cancelled after a winner connected: don't leak its socket.
-                if (winner.isCompleted && !winner.isCancelled) runCatching { winner.getCompleted().first.close() }
+            } catch (e: CancellationException) {
+                // Attempts still running find the race closed and close their sockets; one that already won is ours.
+                winner.cancel()
+                runCatching { winner.getCompleted().first.close() }
                 throw e
             }
         }
     }
+}
+
+/** Every address failed; [errors] says how. */
+internal class RaceFailedException(errors: List<Exception>) :
+    IOException(errors.joinToString("; ") { it.message ?: it.javaClass.simpleName }, errors.firstOrNull { it.isPinMismatch() } ?: errors.firstOrNull()) {
+    val allMismatched = errors.isNotEmpty() && errors.all { it.isPinMismatch() }
 }
 
 /** True if this exception (or any cause, e.g. inside SSLHandshakeException) is a pin mismatch. */

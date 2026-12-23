@@ -38,7 +38,9 @@ class Store(context: Context) {
                     deviceId = saved.deviceId,
                     name = saved.name,
                     fingerprint = base64UrlDecode(saved.fingerprint) ?: return@runCatching null,
-                    endpoints = saved.endpoints.map { HostPort(it.host, it.port, Endpoint.Kind.valueOf(it.kind)) },
+                    endpoints = saved.endpoints.map { e ->
+                        HostPort(e.host, e.port, Endpoint.Kind.entries.firstOrNull { it.name == e.kind } ?: Endpoint.Kind.LAN)
+                    },
                 )
             }.getOrNull()
         }
@@ -71,6 +73,26 @@ class Store(context: Context) {
     var autostartAcknowledged: Boolean
         get() = prefs.getBoolean("autostartAck", false)
         set(value) = prefs.edit().putBoolean("autostartAck", value).apply()
+
+    /** When the clipboard content that last reached the Mac was copied (ClipDescription.getTimestamp). */
+    var handledCopyAt: Long
+        get() = prefs.getLong("handledCopyAt", 0)
+        set(value) = prefs.edit().putLong("handledCopyAt", value).apply()
+
+    /** The one-time token of the pairing link used last. */
+    var usedInvite: String?
+        get() = prefs.getString("usedInvite", null)
+        set(value) = prefs.edit().putString("usedInvite", value).apply()
+
+    /** Show copies marked as secret as dots in Recent until asked. */
+    var hideSecrets: Boolean
+        get() = prefs.getBoolean("hideSecrets", true)
+        set(value) = prefs.edit().putBoolean("hideSecrets", value).apply()
+
+    /** The user doesn't want notifications; stop asking. */
+    var notificationsDeclined: Boolean
+        get() = prefs.getBoolean("notificationsDeclined", false)
+        set(value) = prefs.edit().putBoolean("notificationsDeclined", value).apply()
 
     var sendOnOpen: Boolean
         get() = prefs.getBoolean("sendOnOpen", true)

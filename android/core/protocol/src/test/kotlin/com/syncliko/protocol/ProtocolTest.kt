@@ -90,6 +90,29 @@ class FramingTest {
     }
 
     @Test
+    fun unknownEnumValuesFallBack() {
+        val endpoints = SynclikoProtocol.decode(Frame(0x31, """{"endpoints":[{"host":"::1","kind":"ipv6","port":1}]}""".encodeToByteArray()))
+        assertEquals(Message.EndpointsMsg(Endpoints(listOf(Endpoint(host = "::1", kind = Endpoint.Kind.LAN, port = 1)))), endpoints)
+        val error = SynclikoProtocol.decode(Frame(0x7F, """{"code":"new","message":"m"}""".encodeToByteArray()))
+        assertEquals(Message.ErrorMsg(ProtocolError(ProtocolError.Code.BAD_FRAME, "m")), error)
+        // A clip of a kind we can't show is still an error, not a guess.
+        assertFailsWith<BadHeaderException> {
+            SynclikoProtocol.decode(Frame(0x10, """{"createdAt":0,"id":"x","kind":"video","mime":"","origin":"o","sensitive":false,"sha256":"","size":0}""".encodeToByteArray()))
+        }
+    }
+
+    @Test
+    fun pausedIsOptionalInHello() {
+        val hello = Hello("1", "a", "b", platform = Platform.ANDROID)
+        assertEquals(
+            """{"appVersion":"1","deviceId":"a","deviceName":"b","platform":"android","protocolVersion":1}""",
+            SynclikoProtocol.encode(Message.HelloMsg(hello)).header.decodeToString(),
+        )
+        val paused = Message.HelloMsg(hello.copy(paused = true))
+        assertEquals(paused, SynclikoProtocol.decode(SynclikoProtocol.encode(paused)))
+    }
+
+    @Test
     fun omitsNullReason() {
         val frame = SynclikoProtocol.encode(Message.PairResultMsg(PairResult(true, "a", "b")))
         assertEquals("""{"accepted":true,"deviceId":"a","deviceName":"b"}""", frame.header.decodeToString())
@@ -102,6 +125,13 @@ class ClipTest {
         assertEquals(ClipKind.URL, Clip.text("https://example.com/a?b=c", "x").kind)
         assertEquals(ClipKind.URL, Clip.text("  https://example.com  ", "x").kind)
         assertEquals(ClipKind.TEXT, Clip.text("see https://example.com", "x").kind)
+        // The Swift tests have the same list.
+        for (link in listOf("https://пример.рф/путь", "http://my_host.example.com", "https://a.b/?q={x}|y", "HTTPS://EXAMPLE.COM", "https://u:p@host:8080/x")) {
+            assertEquals(ClipKind.URL, Clip.text(link, "x").kind, link)
+        }
+        for (text in listOf("https://", "https:///path", "http://?q", "ftp://example.com", "https://a b", "httpsfoo")) {
+            assertEquals(ClipKind.TEXT, Clip.text(text, "x").kind, text)
+        }
     }
 
     @Test
@@ -120,6 +150,17 @@ class ClipTest {
             }
         }
         assertEquals(clip, result)
+    }
+
+    /** The sender dropped a big clip for a newer one; its leftovers must neither stay in memory nor complete. */
+    @Test
+    fun newClipReplacesTheUnfinishedOne() {
+        val big = Clip.make(ClipKind.IMAGE, "image/png", ByteArray(SynclikoProtocol.CHUNK_SIZE + 1), "x").messages()
+        val small = Clip.text("newer", "x")
+        val assembler = ClipAssembler()
+        assertNull((big[0] as Message.ClipMsg).let { assembler.begin(it.header, it.data) })
+        assertEquals(small, assembler.begin(small.header, small.content))
+        assertFailsWith<ClipAssemblyException> { (big[1] as Message.ClipChunkMsg).let { assembler.append(it.chunk, it.data) } }
     }
 
     @Test

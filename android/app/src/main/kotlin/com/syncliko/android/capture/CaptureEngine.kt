@@ -2,9 +2,11 @@ package com.syncliko.android.capture
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /**
  * Automatic phone → Mac capture.
@@ -29,11 +32,15 @@ class CaptureEngine(
     private val isEnabled: () -> Boolean,
     /** Runs while focused (main thread): must be quick — just grab the ClipData. */
     private val snapshot: () -> ClipData?,
+    /** Whether this is a copy the user just made and we haven't dealt with (main thread, quick). */
+    private val isNewCopy: (ClipDescription) -> Boolean,
     /** Runs on a background thread: turns the snapshot into a clip (may read image streams). */
     private val convert: (ClipData) -> Clip?,
-    private val onCaptured: (Clip) -> Unit,
+    /** Background thread. The second argument is when the content was copied (0 if unknown). */
+    private val onCaptured: (Clip, Long) -> Unit,
 ) {
-    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "syncliko-capture") }
+    /** One thread per conversion: an app that serves its image slowly, or never, mustn't hold up the next copy. */
+    private val worker = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "syncliko-capture").apply { isDaemon = true } }
     enum class Method { PRO, STANDARD, MANUAL }
 
     data class Status(
@@ -69,8 +76,17 @@ class CaptureEngine(
     private var reading = false
     private var again = false
     private var lastTriggerAt = 0L
-    private var lastCapturedHash: String? = null
-    @Volatile private var quietUntil = 0L
+    /** The copy captured last, by when it was made; a copy of the same text later is a new copy. */
+    private var lastCapturedAt = 0L
+    /** Counts captures, so a slow conversion can tell that it's outdated. */
+    @Volatile private var captures = 0
+    /** What came from the Mac last, in case a build of Android drops the mark we put on it. */
+    @Volatile private var ownWriteHash: String? = null
+    @Volatile private var ownWriteAt = 0L
+    @Volatile private var ownWriteQuietUntil = 0L
+    private var breakerUntil = 0L
+    /** A copy was made on the lock screen, where we can't read; do it after unlocking. */
+    private var readAfterUnlock = false
     private var lastReadEndedAt = 0L
     private var lastCaptureAt = 0L
     private val recentReads = ArrayDeque<Long>()
@@ -115,8 +131,9 @@ class CaptureEngine(
             if (logcat == null && isForeground()) {
                 logcat = LogcatWatcher(
                     context.packageName,
-                    startedInForeground = isForeground(),
-                    onConfirmed = { main.post { _status.value = currentStatus() } },
+                    // Since Android 13 a log reader started in the background is refused, and that can stick.
+                    mayRestart = { Build.VERSION.SDK_INT < 33 || isForeground() },
+                    onConfirmedChanged = { main.post { _status.value = currentStatus() } },
                 ) { trigger("logcat", retry = false, logSignal = true) }
                     .also { it.start() }
             }
@@ -129,15 +146,27 @@ class CaptureEngine(
     /**
      * A copy probably happened. Debounced: bursts of signals (click + toast + log line) collapse into
      * one read. [retry] re-reads once more later for apps that write the clipboard asynchronously.
+     *
+     * @param userSignal a tap on "Copy": can't be an echo of our own clipboard write.
+     * @param oneShot this signal won't come again (the selection menu closed), so it's put off, not dropped, when
+     *   it arrives too close to a read of ours.
      */
-    fun trigger(reason: String, retry: Boolean = true, settleMs: Long = 0, windowSignal: Boolean = false, logSignal: Boolean = false) {
+    fun trigger(
+        reason: String,
+        retry: Boolean = true,
+        settleMs: Long = 0,
+        windowSignal: Boolean = false,
+        logSignal: Boolean = false,
+        userSignal: Boolean = false,
+        oneShot: Boolean = false,
+    ) {
         if (!running || !isEnabled()) {
             Log.d(TAG, "[$reason] ignored (running=$running enabled=${isEnabled()})")
             return
         }
         main.post {
             val now = SystemClock.uptimeMillis()
-            if (now < quietUntil) {
+            if (now < breakerUntil || (now < ownWriteQuietUntil && !userSignal)) {
                 Log.d(TAG, "[$reason] ignored: quiet period")
                 return@post
             }
@@ -149,7 +178,7 @@ class CaptureEngine(
                 Log.d(TAG, "[$reason] ignored: repeat of the copy just captured")
                 return@post
             }
-            if (windowSignal && (reading || now - lastReadEndedAt < FOCUS_ECHO_MS)) {
+            if (windowSignal && !oneShot && (reading || now - lastReadEndedAt < FOCUS_ECHO_MS)) {
                 Log.d(TAG, "[$reason] ignored: echo of our focus window")
                 return@post
             }
@@ -158,7 +187,9 @@ class CaptureEngine(
             if (recentReads.size >= LOOP_MAX_READS) {
                 Log.w(TAG, "[$reason] too many reads, pausing capture for ${LOOP_PAUSE_MS} ms")
                 recentReads.clear()
-                quietUntil = now + LOOP_PAUSE_MS
+                breakerUntil = now + LOOP_PAUSE_MS
+                // One read once it's over, for a copy made in the meantime.
+                main.postDelayed({ trigger("after-pause", retry = false) }, LOOP_PAUSE_MS + 50)
                 return@post
             }
             if (pending != null) {
@@ -170,7 +201,8 @@ class CaptureEngine(
                 again = true
                 return@post
             }
-            val delay = maxOf(settleMs, if (now - lastTriggerAt < 120) 120L else 60L)
+            val echoLeft = if (oneShot) lastReadEndedAt + FOCUS_ECHO_MS - now else 0
+            val delay = maxOf(settleMs, echoLeft, if (now - lastTriggerAt < 120) 120L else 60L)
             lastTriggerAt = now
             val task = Runnable {
                 pending = null
@@ -198,6 +230,8 @@ class CaptureEngine(
         val power = context.getSystemService(android.os.PowerManager::class.java)
         val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
         if (!power.isInteractive || keyguard.isKeyguardLocked) {
+            // "Copy code" on a notification works on the lock screen, though.
+            readAfterUnlock = power.isInteractive
             done(true)
             return
         }
@@ -213,40 +247,47 @@ class CaptureEngine(
                 done(false)
                 return@read
             }
-            worker.execute {
-                val clip = runCatching { convert(data) }.getOrNull()
-                main.post {
-                    Log.d(TAG, "[$reason] read result: ${clip?.kind ?: "nothing"}")
-                    val changed = clip != null && clip.header.sha256 != lastCapturedHash
-                    if (clip != null && changed) {
-                        lastCapturedHash = clip.header.sha256
-                        lastCaptureAt = SystemClock.uptimeMillis()
-                        Log.d(TAG, "[$reason] captured ${clip.kind} ${clip.content.size} B")
-                        worker.execute { onCaptured(clip) }
-                    }
-                    done(changed)
+            val copiedAt = data.description.timestamp
+            val changed = isNewCopy(data.description) && (copiedAt == 0L || copiedAt != lastCapturedAt)
+            Log.d(TAG, "[$reason] read result: ${if (changed) "a new copy" else "nothing new"}")
+            if (changed) {
+                lastCapturedAt = copiedAt
+                lastCaptureAt = SystemClock.uptimeMillis()
+                val capture = ++captures
+                worker.execute {
+                    val clip = runCatching { convert(data) }.getOrNull() ?: return@execute
+                    if (capture != captures) return@execute // superseded while an image was being read
+                    // Our own write without its mark: the same content, put there at the same moment. The user may
+                    // copy the same text again later, and that's a new copy.
+                    if (clip.header.sha256 == ownWriteHash && (copiedAt == 0L || abs(copiedAt - ownWriteAt) < OWN_WRITE_TOLERANCE_MS)) return@execute
+                    Log.d(TAG, "[$reason] captured ${clip.kind} ${clip.content.size} B")
+                    onCaptured(clip, copiedAt)
                 }
             }
+            // The window is gone; what's left happens in the background and doesn't hold up the next read.
+            done(changed)
         }
+    }
+
+    /** The phone was unlocked: read what was copied on the lock screen. */
+    fun onUnlocked() {
+        if (!readAfterUnlock) return
+        readAfterUnlock = false
+        trigger("unlocked", settleMs = 500)
     }
 
     /**
      * Called when our UI comes to the foreground. Android 13+ shows the "allow access to device logs"
-     * prompt only to a foreground app; a watcher started in the background (after boot) gets nothing.
-     * Restart it while visible so the prompt appears, unless it already proved it can read logs.
+     * prompt only to a foreground app, and only when a log reader starts. If the current one got nowhere (the prompt
+     * was missed or declined), a new one asks again; right after a start, its prompt may still be on screen.
      */
     fun onAppForeground() {
         val watcher = logcat
-        if (watcher != null && !watcher.confirmed && !watcher.startedInForeground) {
+        if (watcher != null && !watcher.confirmed && (!watcher.isAlive || watcher.ageMs > LOG_PROMPT_MS)) {
             watcher.stop()
             logcat = null
         }
         refresh()
-    }
-
-    /** Remember content that arrived from the Mac so a later read of it isn't sent back. */
-    fun noteExternalClip(hash: String) {
-        lastCapturedHash = hash
     }
 
     /**
@@ -255,8 +296,10 @@ class CaptureEngine(
      * of flashing a focus window just to find our own clip.
      */
     fun noteOwnWrite(hash: String) {
-        lastCapturedHash = hash
-        quietUntil = SystemClock.uptimeMillis() + OWN_WRITE_QUIET_MS
+        ownWriteHash = hash
+        ownWriteAt = System.currentTimeMillis()
+        captures++ // a copy still being converted is older than this
+        ownWriteQuietUntil = SystemClock.uptimeMillis() + OWN_WRITE_QUIET_MS
     }
 
     /** Context to read from and the overlay window type it may use (null: activity only). */
@@ -295,11 +338,13 @@ class CaptureEngine(
     private companion object {
         const val TAG = "SynclikoCapture"
         const val OWN_WRITE_QUIET_MS = 1_200L
+        const val OWN_WRITE_TOLERANCE_MS = 5_000L
         const val FOCUS_ECHO_MS = 600L
         const val LOG_REPEAT_MS = 500L
         const val LOOP_WINDOW_MS = 3_000L
         const val LOOP_MAX_READS = 6
         const val LOOP_PAUSE_MS = 5_000L
+        const val LOG_PROMPT_MS = 60_000L
     }
 }
 
@@ -309,17 +354,28 @@ class CaptureEngine(
  */
 class LogcatWatcher(
     private val packageName: String,
-    /** Android shows the log-access prompt only to a foreground app; a background start is silently denied. */
-    val startedInForeground: Boolean,
-    private val onConfirmed: () -> Unit,
+    /** Asked before starting logcat again after it ended. */
+    private val mayRestart: () -> Boolean,
+    private val onConfirmedChanged: () -> Unit,
     private val onDenial: () -> Unit,
 ) {
     @Volatile private var running = false
     @Volatile private var process: Process? = null
+    private val createdAt = SystemClock.elapsedRealtime()
 
-    /** True once a line from ClipboardService arrived, i.e. log access was actually approved. */
+    val isAlive: Boolean get() = running
+    val ageMs: Long get() = SystemClock.elapsedRealtime() - createdAt
+
+    /**
+     * True once a line written by another process arrived, i.e. log access was actually approved, while logcat runs.
+     * (Declined, logcat keeps running but shows only our own lines.)
+     */
     @Volatile var confirmed = false
-        private set
+        private set(value) {
+            if (field == value) return
+            field = value
+            onConfirmedChanged()
+        }
 
     fun start() {
         if (running) return
@@ -327,39 +383,49 @@ class LogcatWatcher(
         thread(name = "syncliko-logcat", isDaemon = true) {
             var retryMs = 3_000L
             while (running) {
-                val startedAt = System.currentTimeMillis() - 500
+                var wasConfirmed = false
                 try {
-                    val p = ProcessBuilder("logcat", "-b", "system,main", "-v", "epoch", "-T", "1", "-e", packageName)
-                        .redirectErrorStream(true)
-                        .start()
-                    process = p
-                    Log.i(TAG, "logcat started")
-                    p.inputStream.bufferedReader().useLines { lines ->
-                        for (line in lines) {
-                            if (!running) break
-                            val denial = CopySignals.isClipboardDenial(line, packageName)
-                            val fresh = (CopySignals.epochMillis(line) ?: Long.MAX_VALUE) >= startedAt
-                            if (denial) {
-                                if (!confirmed) {
-                                    confirmed = true
-                                    onConfirmed()
-                                }
-                                Log.i(TAG, "denial seen (fresh=$fresh)")
-                            }
-                            if (denial && fresh) onDenial()
-                        }
-                    }
-                    Log.i(TAG, "logcat exited: ${runCatching { p.exitValue() }.getOrNull()}")
+                    follow()
+                    wasConfirmed = confirmed
                 } catch (e: Exception) {
                     Log.w(TAG, "logcat stopped: ${e.message}")
                 }
+                // Whatever Android allowed was for that process.
+                confirmed = false
+                if (!running) break
                 // Access denied or logcat died: back off (3 s … 5 min) instead of respawning in a tight loop.
-                if (running) {
-                    Thread.sleep(retryMs)
-                    retryMs = if (confirmed) 3_000 else (retryMs * 2).coerceAtMost(300_000)
-                }
+                Thread.sleep(retryMs)
+                retryMs = if (wasConfirmed) 3_000 else (retryMs * 2).coerceAtMost(300_000)
+                if (running && !mayRestart()) running = false // opening the app starts a new watcher
             }
         }
+    }
+
+    private fun follow() {
+        val startedAt = System.currentTimeMillis() - 500
+        val started = SystemClock.elapsedRealtime()
+        val p = ProcessBuilder("logcat", "-b", "system,main", "-v", "epoch", "-T", "1", "-e", packageName)
+            .redirectErrorStream(true)
+            .start()
+        process = p
+        if (!running) p.destroy() // stopped while it was starting
+        Log.i(TAG, "logcat started")
+        p.inputStream.bufferedReader().useLines { lines ->
+            for (line in lines) {
+                if (!running) break
+                if (!confirmed && (CopySignals.epochMillis(line) ?: 0) >= startedAt) {
+                    // Older lines with another number may be from our own previous process.
+                    confirmed = CopySignals.pid(line).let { it != null && it != android.os.Process.myPid() }
+                }
+                if (!CopySignals.isClipboardDenial(line, packageName)) continue
+                confirmed = true
+                // logcat begins with the last matching line, which may be old. Told apart by its time only at the
+                // beginning: later on, a corrected phone clock would make every new line look old.
+                val backlog = SystemClock.elapsedRealtime() - started < BACKLOG_MS && (CopySignals.epochMillis(line) ?: Long.MAX_VALUE) < startedAt
+                if (!backlog) onDenial()
+            }
+        }
+        Log.i(TAG, "logcat exited: ${runCatching { p.exitValue() }.getOrNull()}")
     }
 
     fun stop() {
@@ -370,5 +436,6 @@ class LogcatWatcher(
 
     private companion object {
         const val TAG = "SynclikoLogcat"
+        const val BACKLOG_MS = 2_000L
     }
 }

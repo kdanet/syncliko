@@ -10,7 +10,9 @@ xcodegen generate --quiet
 CONFIG="${CONFIG:-Debug}"
 xcodebuild -project Syncliko.xcodeproj -scheme Syncliko -configuration "$CONFIG" -destination 'platform=macOS' \
   -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build "$@" \
-  | grep -E "error:|warning: |BUILD" | grep -v SourcePackages || true
+  | { grep -E "error:|warning: |BUILD" | grep -v SourcePackages || true; }
+# Checked by hand: `set -e` doesn't see the failure here, and a stale app from the last build would be signed instead.
+(( pipestatus[1] == 0 )) || { echo "build failed"; exit 1; }
 APP="build/DerivedData/Build/Products/$CONFIG/Syncliko.app"
 [[ -d "$APP" ]] || { echo "build failed"; exit 1; }
 # Release builds are signed with "Developer ID Application" (what notarization and Gatekeeper need), with a

@@ -30,7 +30,8 @@ data class PairingInvite(
                 val q = (uri.rawQuery ?: "").split('&').filter { it.isNotEmpty() }.associate {
                     val i = it.indexOf('=')
                     val key = if (i < 0) it else it.substring(0, i)
-                    val value = if (i < 0) "" else URLDecoder.decode(it.substring(i + 1).replace("+", "%2B"), Charsets.UTF_8)
+                    // The overload that takes a Charset needs Android 13.
+                    val value = if (i < 0) "" else URLDecoder.decode(it.substring(i + 1).replace("+", "%2B"), "UTF-8")
                     key to value
                 }
                 val fp = q["fp"]?.let(::base64UrlDecode)
@@ -69,7 +70,8 @@ object PairingCode {
     fun make(macFingerprint: ByteArray, phoneFingerprint: ByteArray): String {
         val d = (macFingerprint + phoneFingerprint).sha256()
         val v = ((d[0].toLong() and 0xFF) shl 24 or ((d[1].toLong() and 0xFF) shl 16) or ((d[2].toLong() and 0xFF) shl 8) or (d[3].toLong() and 0xFF)) % 1_000_000
-        val digits = "%06d".format(v)
+        // Not String.format: it writes the digits of the phone's language (Arabic, Persian…), and the Mac shows 0-9.
+        val digits = v.toString().padStart(6, '0')
         return digits.take(3) + " " + digits.takeLast(3)
     }
 }

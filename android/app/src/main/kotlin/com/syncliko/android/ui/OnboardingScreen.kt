@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.requiredSize
@@ -43,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
@@ -55,7 +57,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -107,13 +108,18 @@ fun OnboardingScreen(controller: Controller) {
     }
 
     fun pasteLink() {
+        // Read now: after the permission dialog the window hasn't got its focus back yet, and Android gives nothing.
         val text = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-        controller.pair(text.orEmpty())
+        withLocalNetwork { controller.pair(text.orEmpty()) }
     }
 
-    val configuration = LocalConfiguration.current
+    BackHandler(enabled = pairing != PairingState.Idle) {
+        if (pairing is PairingState.Failed) controller.resetPairing() else controller.cancelPairing()
+    }
+
+    val window = windowSize()
     // Side-by-side when there is room horizontally (unfolded) or little room vertically (landscape).
-    val twoColumns = configuration.screenWidthDp >= 720 || (configuration.screenWidthDp >= 600 && configuration.screenHeightDp < 520)
+    val twoColumns = window.width >= 720.dp || (window.width >= 600.dp && window.height < 520.dp)
 
     // A Surface, not a plain background: it also sets the content color, so text without an explicit
     // color is onSurface rather than the default black.
@@ -130,7 +136,7 @@ fun OnboardingScreen(controller: Controller) {
                     contentAlignment = Alignment.Center,
                 ) {
                     when (state) {
-                        PairingState.Idle, is PairingState.Done -> Welcome(twoColumns, onScan = { withLocalNetwork(::scan) }, onPaste = { withLocalNetwork(::pasteLink) })
+                        PairingState.Idle -> Welcome(twoColumns, onScan = { withLocalNetwork(::scan) }, onPaste = ::pasteLink)
                         PairingState.Connecting -> Progress(stringResource(R.string.pair_connecting), null, onCancel = controller::cancelPairing)
                         is PairingState.AwaitingConfirmation -> Progress(
                             stringResource(R.string.pair_confirm_title),
@@ -220,7 +226,7 @@ private fun Actions(onScan: () -> Unit, onPaste: () -> Unit) {
             }
         }
         Spacer(Modifier.height(28.dp))
-        Button(onClick = onScan, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+        Button(onClick = onScan, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             Icon(Icons.Rounded.QrCodeScanner, null)
             Spacer(Modifier.size(10.dp))
             Text(stringResource(R.string.onb_scan), style = MaterialTheme.typography.titleMedium)
@@ -282,6 +288,6 @@ private fun Failure(reason: String, onRetry: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(reason, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(28.dp))
-        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(stringResource(R.string.pair_try_again)) }
+        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.pair_try_again)) }
     }
 }

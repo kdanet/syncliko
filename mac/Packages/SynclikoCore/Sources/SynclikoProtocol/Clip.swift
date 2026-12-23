@@ -53,15 +53,19 @@ public struct Clip: Sendable, Equatable, Identifiable {
 
     /// Splits the clip into a `clip` message followed by `clipChunk` messages (PROTOCOL.md §4).
     public func messages(chunkSize: Int = SynclikoProtocol.chunkSize) -> [Message] {
-        var result: [Message] = []
-        var offset = 0
-        repeat {
-            let end = min(offset + chunkSize, content.count)
-            let slice = Data(content[content.startIndex + offset ..< content.startIndex + end])
-            result.append(offset == 0 ? .clip(header, slice) : .clipChunk(ClipChunk(id: header.id, offset: offset), slice))
-            offset = end
-        } while offset < content.count
-        return result
+        (0..<messageCount(chunkSize: chunkSize)).map { message(at: $0, chunkSize: chunkSize) }
+    }
+
+    public func messageCount(chunkSize: Int = SynclikoProtocol.chunkSize) -> Int {
+        max(1, (content.count + chunkSize - 1) / chunkSize)
+    }
+
+    /// The `index`-th of `messages()`, for senders that don't want them all in memory at once.
+    public func message(at index: Int, chunkSize: Int = SynclikoProtocol.chunkSize) -> Message {
+        let offset = index * chunkSize
+        let end = min(offset + chunkSize, content.count)
+        let slice = Data(content[content.startIndex + offset ..< content.startIndex + end])
+        return index == 0 ? .clip(header, slice) : .clipChunk(ClipChunk(id: header.id, offset: offset), slice)
     }
 }
 
@@ -71,64 +75,53 @@ public enum ClipAssemblyError: Error, Equatable, Sendable {
     case hashMismatch(id: String)
 }
 
-/// Reassembles chunked clips from incoming messages.
+/// Reassembles chunked clips from incoming messages, one at a time: a sender that starts a new clip has given
+/// up on the one it was sending.
 public struct ClipAssembler: Sendable {
     private struct Partial: Sendable {
         var header: ClipHeader
         var data: Data
-        var startedAt: Date
     }
 
-    private var partials: [String: Partial] = [:]
-    public var timeout: TimeInterval = 60
+    private var partial: Partial?
 
     public init() {}
 
     /// Feed a `clip` header frame. Returns a complete clip if it fits in one frame.
-    /// At most this many clips may be in flight per connection; older partials are dropped.
-    public static let maxPartials = 2
-
-    public mutating func begin(_ header: ClipHeader, firstChunk: Data, now: Date = Date()) throws -> Clip? {
+    public mutating func begin(_ header: ClipHeader, firstChunk: Data) throws -> Clip? {
+        partial = nil
         guard header.size >= 0, header.size <= SynclikoProtocol.maxClipSize else { throw ClipAssemblyError.tooLarge(header.size) }
         guard firstChunk.count <= min(header.size, SynclikoProtocol.chunkSize), header.id.count <= 64 else {
             throw ClipAssemblyError.unexpectedChunk(id: header.id, offset: 0)
         }
-        expire(now: now)
-        while partials.count >= Self.maxPartials, let oldest = partials.min(by: { $0.value.startedAt < $1.value.startedAt }) {
-            partials[oldest.key] = nil
-        }
-        var partial = Partial(header: header, data: Data(), startedAt: now)
+        var started = Partial(header: header, data: Data())
         // Don't trust the claimed size for allocation; grow as data actually arrives.
-        partial.data.reserveCapacity(min(header.size, SynclikoProtocol.chunkSize))
-        partial.data.append(firstChunk)
-        return try finishIfComplete(partial)
+        started.data.reserveCapacity(min(header.size, SynclikoProtocol.chunkSize))
+        started.data.append(firstChunk)
+        return try finishIfComplete(started)
     }
 
     public mutating func append(_ chunk: ClipChunk, data: Data) throws -> Clip? {
-        guard var partial = partials[chunk.id], partial.data.count == chunk.offset,
-              data.count <= SynclikoProtocol.chunkSize, partial.data.count + data.count <= partial.header.size else {
-            partials[chunk.id] = nil
+        // Taken out while it grows, so appending doesn't copy what has arrived already.
+        guard var current = partial, current.header.id == chunk.id else { throw ClipAssemblyError.unexpectedChunk(id: chunk.id, offset: chunk.offset) }
+        partial = nil
+        guard current.data.count == chunk.offset, data.count <= SynclikoProtocol.chunkSize,
+              current.data.count + data.count <= current.header.size else {
             throw ClipAssemblyError.unexpectedChunk(id: chunk.id, offset: chunk.offset)
         }
-        partial.data.append(data)
-        return try finishIfComplete(partial)
+        current.data.append(data)
+        return try finishIfComplete(current)
     }
 
-    private mutating func finishIfComplete(_ partial: Partial) throws -> Clip? {
-        let id = partial.header.id
-        if partial.data.count < partial.header.size {
-            partials[id] = partial
+    private mutating func finishIfComplete(_ current: Partial) throws -> Clip? {
+        if current.data.count < current.header.size {
+            partial = current
             return nil
         }
-        partials[id] = nil
-        guard partial.data.count == partial.header.size, partial.data.sha256Hex == partial.header.sha256 else {
-            throw ClipAssemblyError.hashMismatch(id: id)
+        guard current.data.count == current.header.size, current.data.sha256Hex == current.header.sha256 else {
+            throw ClipAssemblyError.hashMismatch(id: current.header.id)
         }
-        return Clip(header: partial.header, content: partial.data)
-    }
-
-    private mutating func expire(now: Date) {
-        partials = partials.filter { now.timeIntervalSince($0.value.startedAt) < timeout }
+        return Clip(header: current.header, content: current.data)
     }
 }
 
@@ -139,13 +132,16 @@ extension Data {
 }
 
 extension String {
-    /// True when the trimmed string is exactly one http(s) URL.
+    /// True when the trimmed string is exactly one http(s) URL. The same rule as on Android, so a link is a link
+    /// whichever device it was copied on.
     var isSingleWebURL: Bool {
+        guard utf16.count <= 8_192 else { return false } // not worth scanning megabytes of text for
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace),
-              let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", url.host != nil
-        else { return false }
-        return true
+        guard let scheme = ["https://", "http://"].first(where: { trimmed.lowercased().hasPrefix($0) }) else { return false }
+        let rest = trimmed.dropFirst(scheme.count)
+        guard !rest.contains(where: \.isWhitespace) else { return false }
+        let authority = rest.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+        let host = (authority.lastIndex(of: "@").map { authority[authority.index(after: $0)...] } ?? authority).prefix { $0 != ":" }
+        return !host.isEmpty
     }
 }

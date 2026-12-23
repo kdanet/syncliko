@@ -5,6 +5,7 @@
 //   syncliko-probe connect                reconnect to the last paired Mac
 //
 // While connected, every line typed on stdin is sent as a text clip; received clips are printed.
+// A line like "@60 text" is sent as if it was copied 60 seconds ago, to test which of two copies wins.
 
 import CryptoKit
 import Foundation
@@ -49,7 +50,7 @@ func describe(_ clip: Clip) -> String {
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
-let deviceId = "probe-\(Host.current().localizedName ?? "host")"
+let deviceId = "probe-\(ProcessInfo.processInfo.environment["SYNCLIKO_PROBE_NAME"] ?? Host.current().localizedName ?? "host")"
 
 switch args.first {
 case "serve":
@@ -84,7 +85,7 @@ case "pair", "connect":
     guard let invite = PairingInvite(url: URL(string: urlString)!) else { fatalError("bad invite URL") }
     try urlString.write(to: inviteURL, atomically: true, encoding: .utf8)
     let host = args.firstIndex(of: "--host").map { args[$0 + 1] } ?? invite.hosts.first ?? "127.0.0.1"
-    let hello = Hello(deviceId: deviceId, deviceName: "Probe Phone", platform: .android, appVersion: "probe")
+    let hello = Hello(deviceId: deviceId, deviceName: ProcessInfo.processInfo.environment["SYNCLIKO_PROBE_NAME"] ?? "Probe Phone", platform: .android, appVersion: "probe")
     let client = SyncClient(identity: identity, hello: hello)
     let mode: SyncClient.Mode = args.first == "pair" ? .pairing(token: invite.token) : .normal
     log("connecting to \(host):\(invite.port)")
@@ -101,7 +102,14 @@ case "pair", "connect":
         default: log("\(event)")
         }
     }
-    readStdinLines { line in client.send(Clip.text(line, origin: deviceId)) }
+    readStdinLines { line in
+        var clip = Clip.text(line, origin: deviceId)
+        if line.hasPrefix("@"), let space = line.firstIndex(of: " "), let age = Int64(line[line.index(after: line.startIndex)..<space]) {
+            clip = Clip.text(String(line[line.index(after: space)...]), origin: deviceId)
+            clip.header.createdAt -= age * 1000
+        }
+        client.send(clip)
+    }
     dispatchMain()
 
 default:

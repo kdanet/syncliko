@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Synchronization
 import Testing
 import SynclikoProtocol
@@ -134,6 +135,157 @@ final class Recorder<E: Sendable>: Sendable {
         let error = try await clientEvents.wait { if case .remoteError(let e) = $0 { e } else { nil } }
         #expect(error.code == .badToken)
         #expect(!serverEvents.all.contains { if case .pairingRequested = $0 { true } else { false } })
+    }
+
+    /// Unpaired on the phone only, or its settings were reset: the Mac still trusts the certificate.
+    @Test func trustedPhoneCanPairAgain() async throws {
+        let (server, serverEvents, port) = try await startServer(trusted: [clientIdentity.fingerprint])
+        defer { server.stop() }
+        let token = server.openPairingWindow()
+        let clientEvents = Recorder<SyncSession.Event>()
+        let client = SyncClient(identity: clientIdentity, hello: phoneHello)
+        try client.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint, mode: .pairing(token: token)) { clientEvents.record($0) }
+        let candidate = try await serverEvents.wait { if case .pairingRequested(let c) = $0 { c } else { nil } }
+        server.resolvePairing(candidate.id, accept: true)
+        _ = try await clientEvents.wait { if case .pairResult(let r) = $0, r.accepted { r } else { nil } }
+        _ = try await serverEvents.wait { if case .peerConnected(let p) = $0 { p } else { nil } }
+        client.close()
+    }
+
+    @Test func confirmingAfterThePhoneLeftIsReported() async throws {
+        let (server, serverEvents, port) = try await startServer()
+        defer { server.stop() }
+        let token = server.openPairingWindow()
+        let client = SyncClient(identity: clientIdentity, hello: phoneHello)
+        try client.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint, mode: .pairing(token: token)) { _ in }
+        let candidate = try await serverEvents.wait { if case .pairingRequested(let c) = $0 { c } else { nil } }
+        client.close()
+        _ = try await serverEvents.wait { if case .pairingFinished(nil, let id, _) = $0, id == candidate.id { true } else { nil } }
+        let before = serverEvents.all.count
+        server.resolvePairing(candidate.id, accept: true)
+        _ = try await serverEvents.wait { _ in serverEvents.all.count > before ? true : nil }
+        guard case .pairingFinished(nil, candidate.id, _) = serverEvents.all.last else { Issue.record("no answer"); return }
+    }
+
+    /// Connections that never start TLS must not keep the paired phone out.
+    @Test func idleConnectionsDoNotBlockThePhone() async throws {
+        let (server, serverEvents, port) = try await startServer(trusted: [clientIdentity.fingerprint])
+        defer { server.stop() }
+        let idle = (0..<6).map { _ in NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp) }
+        for connection in idle { connection.start(queue: .global()) }
+        defer { for connection in idle { connection.cancel() } }
+        try await Task.sleep(for: .milliseconds(300))
+        let client = SyncClient(identity: clientIdentity, hello: phoneHello)
+        try client.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint) { _ in }
+        _ = try await serverEvents.wait { if case .peerConnected(let p) = $0 { p } else { nil } }
+        client.close()
+    }
+
+    @Test func bigClipThenSmallOneAndDeliveryIsReported() async throws {
+        let (server, serverEvents, port) = try await startServer(trusted: [clientIdentity.fingerprint])
+        defer { server.stop() }
+        let clientEvents = Recorder<SyncSession.Event>()
+        let client = SyncClient(identity: clientIdentity, hello: phoneHello)
+        try client.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint) { clientEvents.record($0) }
+        _ = try await clientEvents.wait { if case .hello(let h) = $0 { h } else { nil } }
+        _ = try await serverEvents.wait { if case .peerConnected(let p) = $0 { p } else { nil } }
+        let big = Clip.make(kind: .image, mime: "image/png", content: Data(count: SynclikoProtocol.maxClipSize), origin: "mac-1")
+        server.broadcast(big)
+        _ = try await clientEvents.wait(timeout: 20) { if case .clip(let c) = $0, c.id == big.id { true } else { nil } }
+        _ = try await serverEvents.wait { if case .clipDelivered(big.id, _) = $0 { true } else { nil } }
+        // The small one is the last to arrive, whether or not the second big one made it.
+        server.broadcast(Clip.make(kind: .image, mime: "image/png", content: Data(count: SynclikoProtocol.maxClipSize), origin: "mac-1"))
+        let small = Clip.text("newest", origin: "mac-1")
+        server.broadcast(small)
+        _ = try await clientEvents.wait { if case .clip(let c) = $0, c.id == small.id { true } else { nil } }
+        try await Task.sleep(for: .milliseconds(300))
+        let last = clientEvents.all.compactMap { if case .clip(let c) = $0 { c.id } else { nil } }.last
+        #expect(last == small.id)
+        client.close()
+    }
+
+    @Test func pausedDevicesSayHelloAgain() async throws {
+        let (server, serverEvents, port) = try await startServer(trusted: [clientIdentity.fingerprint])
+        defer { server.stop() }
+        let clientEvents = Recorder<SyncSession.Event>()
+        let client = SyncClient(identity: clientIdentity, hello: phoneHello)
+        try client.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint) { clientEvents.record($0) }
+        _ = try await serverEvents.wait { if case .peerConnected(let p) = $0 { p } else { nil } }
+        server.setPaused(true)
+        _ = try await clientEvents.wait { if case .hello(let h) = $0, h.paused == true { true } else { nil } }
+        // A paused phone gets no broadcasts until it resumes.
+        var paused = phoneHello
+        paused.paused = true
+        client.session?.send(.hello(paused))
+        _ = try await serverEvents.wait { if case .peerUpdated(let p) = $0, p.hello.paused == true { true } else { nil } }
+        let skipped = Clip.text("while paused", origin: "mac-1"), sent = Clip.text("after", origin: "mac-1")
+        server.broadcast(skipped)
+        server.send(skipped, to: clientIdentity.fingerprint)
+        paused.paused = false
+        client.session?.send(.hello(paused))
+        _ = try await serverEvents.wait { if case .peerUpdated(let p) = $0, p.hello.paused == false { true } else { nil } }
+        server.broadcast(sent)
+        _ = try await clientEvents.wait { if case .clip(let c) = $0, c.id == sent.id { true } else { nil } }
+        #expect(!clientEvents.all.contains { if case .clip(let c) = $0 { c.id == skipped.id } else { false } })
+        client.close()
+    }
+
+    /// Resumed while a phone is connecting, after it got the first hello and before it answered.
+    @Test func resumingDuringTheHelloExchangeIsAnnounced() async throws {
+        let (server, _, port) = try await startServer(trusted: [clientIdentity.fingerprint])
+        defer { server.stop() }
+        server.setPaused(true)
+        let queue = DispatchQueue(label: "test.client")
+        let pin = serverIdentity.fingerprint
+        let tls = try TLS.options(identity: clientIdentity, queue: queue) { $0 == pin }
+        let session = SyncSession(connection: NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: TLS.parameters(tls)), queue: queue)
+        let events = Recorder<SyncSession.Event>()
+        queue.sync { session.start { _, event in events.record(event) } }
+        _ = try await events.wait { if case .hello(let h) = $0, h.paused == true { true } else { nil } }
+        server.setPaused(false) // the phone hasn't said hello yet
+        _ = try await events.wait { if case .hello(let h) = $0, h.paused == false { true } else { nil } }
+        session.close()
+    }
+
+    @Test func recognisesTailscaleAddresses() {
+        for address in ["100.101.1.2:5555", "fd7a:115c:a1e0::1.5555", "[fd7a:115c:a1e0::1]:5555", "::ffff:100.64.0.1.443"] {
+            #expect(ConnectedPeer.isTailscale(address), "\(address)")
+        }
+        for address in ["192.168.1.2:5555", "100.1.2.3:5555", "fe80::1%en0.5555", "10.100.64.1:80"] {
+            #expect(!ConnectedPeer.isTailscale(address), "\(address)")
+        }
+    }
+
+    /// Quitting while a phone is connected must not cost the Mac its port: phones that reach it over Tailscale
+    /// (no Bonjour) only know the last one.
+    @Test func restartKeepsThePort() async throws {
+        let (first, firstEvents, port) = try await startServer(trusted: [clientIdentity.fingerprint])
+        let client = SyncClient(identity: clientIdentity, hello: phoneHello)
+        try client.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint) { _ in }
+        _ = try await firstEvents.wait { if case .peerConnected(let p) = $0 { p } else { nil } }
+        first.stop()
+
+        let events = Recorder<SyncServer.Event>()
+        let second = SyncServer(configuration: .init(identity: serverIdentity, hello: macHello, preferredPort: port)) { events.record($0) }
+        defer { second.stop() }
+        second.start(trustedFingerprints: [])
+        let newPort = try await events.wait(timeout: 45) { if case .listening(let p) = $0 { p } else { nil } }
+        #expect(newPort == port)
+    }
+
+    /// Another program on the port: move at once, to the port used last time if there is one.
+    @Test func movesToTheFallbackPortWhenTaken() async throws {
+        let (first, _, taken) = try await startServer()
+        defer { first.stop() }
+        let (other, _, fallback) = try await startServer()
+        other.stop()
+        try await Task.sleep(for: .milliseconds(200))
+        let events = Recorder<SyncServer.Event>()
+        let second = SyncServer(configuration: .init(identity: serverIdentity, hello: macHello, preferredPort: taken, fallbackPort: fallback)) { events.record($0) }
+        defer { second.stop() }
+        second.start(trustedFingerprints: [])
+        let port = try await events.wait(timeout: 3) { if case .listening(let p) = $0 { p } else { nil } }
+        #expect(port == fallback)
     }
 
     @Test func listsInterfaces() {

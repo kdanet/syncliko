@@ -8,13 +8,34 @@ struct GeneralSettings: View {
     var body: some View {
         @Bindable var model = model
         Form {
+            if model.pasteboardAccess != .alwaysAllow {
+                Section {
+                    LabeledContent {
+                        Button("Open Privacy Settings…") { model.openPasteboardPrivacySettings() }
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(model.pasteboardAccess == .alwaysDeny ? "Clipboard access is blocked" : "Allow clipboard access")
+                                Text("Paste from Other Apps → Syncliko → Always Allow")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(model.pasteboardAccess == .alwaysDeny ? .red : .orange)
+                        }
+                    }
+                }
+            }
             Section {
                 Toggle("Sync clipboard", isOn: Binding(get: { !model.isPaused }, set: { model.isPaused = !$0 }))
                 Toggle("Open at login", isOn: $model.launchAtLogin)
                 if model.loginItemStatus == .requiresApproval {
-                    Text("Approve Syncliko in System Settings → General → Login Items.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    Label {
+                        Text("Approve Syncliko in System Settings → General → Login Items.")
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    .font(.caption)
                 }
                 Toggle("Show in menu bar", isOn: $showInMenuBar)
                 if !showInMenuBar {
@@ -27,26 +48,26 @@ struct GeneralSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            UpdatesSection(updates: model.updates)
-            Section("Clipboard access") {
-                LabeledContent("Paste from other apps") {
-                    switch model.pasteboardAccess {
-                    case .alwaysAllow: Label("Always allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    case .alwaysDeny: Label("Denied", systemImage: "xmark.octagon.fill").foregroundStyle(.red)
-                    default: Label("Asks every time", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Section {
+                Picker("Keep in Recent", selection: $model.historyLimit) {
+                    ForEach(AppModel.historyLimits, id: \.self) { limit in
+                        Text(limit == 0 ? "Nothing" : "\(limit) clips").tag(limit)
                     }
                 }
-                if model.pasteboardAccess != .alwaysAllow {
-                    Button("Open Privacy Settings…") { model.openPasteboardPrivacySettings() }
+                if !model.removedClips.isEmpty {
+                    LabeledContent("Removed: \(model.removedClips.count)") {
+                        Button("Undo") { model.undoRemoval() }
+                    }
                 }
+                Toggle("Hide passwords", isOn: $model.hidesSecrets)
+            } header: {
+                Text("Recent")
+            } footer: {
+                Text("Copies a password manager marks as secret show as “Password or code” until you reveal them.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Section("This Mac") {
-                LabeledContent("Name", value: model.deviceName)
-                LabeledContent("Status", value: model.statusLine)
-                if case .listening(let port) = model.status { LabeledContent("Port", value: "\(port)") }
-                LabeledContent("Fingerprint") { Text(model.macFingerprintShort).font(.body.monospaced()).textSelection(.enabled) }
-                if let error = model.startupError { Text(error).foregroundStyle(.red).font(.caption) }
-            }
+            UpdatesSection(updates: model.updates)
         }
         .formStyle(.grouped)
         .onAppear { model.refreshPasteboardAccess() }
@@ -109,10 +130,10 @@ struct DevicesSettings: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(state.device.name)
                             Text(state.online
-                                 ? String(localized: "Connected")
+                                 ? (state.route == .tailscale ? String(localized: "Connected · Tailscale") : String(localized: "Connected · Wi-Fi"))
                                  : String(localized: "Added \(state.device.pairedAt.formatted(date: .abbreviated, time: .omitted))"))
                                 .font(.caption)
-                                .foregroundStyle(state.online ? .green : .secondary)
+                                .foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button("Remove…") { deviceToRemove = state.device }
@@ -128,6 +149,13 @@ struct DevicesSettings: View {
                     model.beginPairing()
                     WindowPresenter.shared.showPairing()
                 }
+            }
+            Section("This Mac") {
+                LabeledContent("Name", value: model.deviceName)
+                LabeledContent("Status", value: model.statusLine)
+                if case .listening(let port) = model.status { LabeledContent("Port") { Text(verbatim: "\(port)").textSelection(.enabled) } }
+                LabeledContent("Fingerprint") { Text(model.macFingerprintShort).font(.body.monospaced()).textSelection(.enabled) }
+                if let error = model.startupError { Text(error).foregroundStyle(.red).font(.caption) }
             }
         }
         .formStyle(.grouped)
@@ -146,6 +174,16 @@ struct DevicesSettings: View {
         stride(from: 0, to: min(16, hex.count), by: 4).map { i in
             String(hex[hex.index(hex.startIndex, offsetBy: i)..<hex.index(hex.startIndex, offsetBy: i + 4)])
         }.joined(separator: " ")
+    }
+}
+
+/// Recent clips in a window of their own: the only way to them while the menu bar icon is hidden.
+struct RecentSettings: View {
+    var body: some View {
+        RecentClips(style: .window)
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -171,9 +209,13 @@ struct AboutSettings: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
-            Link("github.com/kdanet/syncliko", destination: URL(string: "https://github.com/kdanet/syncliko")!)
-                .font(.callout)
-                .focusEffectDisabled()
+            HStack(spacing: 18) {
+                Link("Website", destination: AppLinks.website)
+                Link("What’s New", destination: UpdateChecker.releasesPage)
+                Link("Report a Problem", destination: AppLinks.issues)
+            }
+            .font(.callout)
+            .focusEffectDisabled()
             Spacer()
         }
         .frame(maxWidth: .infinity)

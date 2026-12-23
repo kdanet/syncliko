@@ -10,8 +10,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.3.4"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: "8"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     ENABLE_HARDENED_RUNTIME: YES
@@ -28,6 +28,11 @@ targets:
       - package: SynclikoCore
         product: SynclikoTransport
     settings:
+      configs:
+        # Its own settings, history, key and port (see AppEnvironment): a Debug build running next to the installed
+        # app must not take over its port or read its clips.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.syncliko.mac.debug
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.syncliko.mac
         PRODUCT_NAME: Syncliko

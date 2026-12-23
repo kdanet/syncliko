@@ -35,6 +35,21 @@ import Testing
         #expect(throws: MessageDecodingError.unknownType(0x42)) { try SynclikoProtocol.decode(frame) }
     }
 
+    @Test func unknownEnumValuesFallBack() throws {
+        let endpoints = Frame(rawType: FrameType.endpoints.rawValue, header: Data(#"{"endpoints":[{"host":"::1","kind":"ipv6","port":1}]}"#.utf8))
+        #expect(try SynclikoProtocol.decode(endpoints) == .endpoints(Endpoints(endpoints: [Endpoint(host: "::1", port: 1, kind: .lan)])))
+        let error = Frame(rawType: FrameType.error.rawValue, header: Data(#"{"code":"new","message":"m"}"#.utf8))
+        #expect(try SynclikoProtocol.decode(error) == .error(ProtocolErrorMessage(code: .badFrame, message: "m")))
+    }
+
+    @Test func pausedIsOptionalInHello() throws {
+        let hello = Hello(deviceId: "a", deviceName: "b", platform: .macos, appVersion: "1")
+        #expect(!String(decoding: SynclikoProtocol.encode(.hello(hello)).header, as: UTF8.self).contains("paused"))
+        var paused = hello
+        paused.paused = true
+        #expect(try SynclikoProtocol.decode(SynclikoProtocol.encode(.hello(paused))) == .hello(paused))
+    }
+
     @Test func ignoresUnknownHeaderKeys() throws {
         let frame = Frame(rawType: FrameType.ack.rawValue, header: Data(#"{"id":"x","future":true}"#.utf8))
         #expect(try SynclikoProtocol.decode(frame) == .ack(Ack(id: "x")))
@@ -47,6 +62,13 @@ import Testing
         #expect(Clip.text("  https://example.com  ", origin: "x").kind == .url)
         #expect(Clip.text("see https://example.com", origin: "x").kind == .text)
         #expect(Clip.text("hello", origin: "x").kind == .text)
+        // The Android tests have the same list.
+        for link in ["https://пример.рф/путь", "http://my_host.example.com", "https://a.b/?q={x}|y", "HTTPS://EXAMPLE.COM", "https://u:p@host:8080/x"] {
+            #expect(Clip.text(link, origin: "x").kind == .url, "\(link)")
+        }
+        for text in ["https://", "https:///path", "http://?q", "ftp://example.com", "https://a b", "httpsfoo"] {
+            #expect(Clip.text(text, origin: "x").kind == .text, "\(text)")
+        }
     }
 
     @Test func chunksAndReassemblesLargeContent() throws {
@@ -65,6 +87,17 @@ import Testing
             }
         }
         #expect(result == clip)
+    }
+
+    /// The sender dropped a big clip for a newer one; its leftovers must neither stay in memory nor complete.
+    @Test func newClipReplacesTheUnfinishedOne() throws {
+        let big = Clip.make(kind: .image, mime: "image/png", content: Data(count: SynclikoProtocol.chunkSize + 1), origin: "x").messages()
+        let small = Clip.text("newer", origin: "x")
+        var assembler = ClipAssembler()
+        guard case .clip(let header, let first) = big[0], case .clipChunk(let chunk, let rest) = big[1] else { return }
+        #expect(try assembler.begin(header, firstChunk: first) == nil)
+        #expect(try assembler.begin(small.header, firstChunk: small.content) == small)
+        #expect(throws: ClipAssemblyError.self) { try assembler.append(chunk, data: rest) }
     }
 
     @Test func emptyClipIsOneFrame() throws {

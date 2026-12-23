@@ -8,13 +8,17 @@ public struct Hello: Codable, Sendable, Equatable {
     public var deviceName: String
     public var platform: Platform
     public var appVersion: String
+    /// The user paused syncing on this device: it takes no clips for now. Sent again when it changes.
+    /// Optional, because versions before 0.4 neither send nor expect it.
+    public var paused: Bool?
 
-    public init(protocolVersion: Int = SynclikoProtocol.version, deviceId: String, deviceName: String, platform: Platform, appVersion: String) {
+    public init(protocolVersion: Int = SynclikoProtocol.version, deviceId: String, deviceName: String, platform: Platform, appVersion: String, paused: Bool? = nil) {
         self.protocolVersion = protocolVersion
         self.deviceId = deviceId
         self.deviceName = deviceName
         self.platform = platform
         self.appVersion = appVersion
+        self.paused = paused
     }
 }
 
@@ -90,7 +94,14 @@ public struct Ping: Codable, Sendable, Equatable {
 }
 
 public struct Endpoint: Codable, Sendable, Equatable, Hashable {
-    public enum Kind: String, Codable, Sendable { case lan, tailscale, bonjour }
+    public enum Kind: String, Codable, Sendable {
+        case lan, tailscale, bonjour
+
+        /// A kind this version doesn't know is still an address worth trying.
+        public init(from decoder: any Decoder) throws {
+            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .lan
+        }
+    }
     public var host: String
     public var port: Int
     public var kind: Kind
@@ -109,6 +120,11 @@ public struct Endpoints: Codable, Sendable, Equatable {
 public struct ProtocolErrorMessage: Codable, Sendable, Equatable, Error {
     public enum Code: String, Codable, Sendable {
         case version, unauthorized, badFrame, unknownType, tooLarge, hashMismatch, pairingClosed, badToken, rejected
+
+        /// Unknown codes from newer versions still deliver their message.
+        public init(from decoder: any Decoder) throws {
+            self = Code(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .badFrame
+        }
     }
     public var code: Code
     public var message: String

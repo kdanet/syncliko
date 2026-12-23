@@ -18,7 +18,7 @@ final class PasteboardBridge {
         .init("com.agilebits.onepassword"),
     ]
 
-    private let pasteboard = NSPasteboard.general
+    private let pasteboard = AppEnvironment.pasteboard
     private var lastChangeCount: Int
     private var timer: Timer?
     private let deviceId: String
@@ -32,6 +32,7 @@ final class PasteboardBridge {
 
     var accessBehavior: NSPasteboard.AccessBehavior { pasteboard.accessBehavior }
 
+    /// Starts watching from now on: whatever is on the pasteboard already is not reported.
     func start() {
         guard timer == nil else { return }
         lastChangeCount = pasteboard.changeCount
@@ -48,9 +49,6 @@ final class PasteboardBridge {
         timer = nil
     }
 
-    /// Forget the current change count (after un-pausing) so the next copy is picked up normally.
-    func resync() { lastChangeCount = pasteboard.changeCount }
-
     private func poll() {
         let count = pasteboard.changeCount
         guard count != lastChangeCount else { return }
@@ -59,65 +57,75 @@ final class PasteboardBridge {
     }
 
     /// Reads the current pasteboard off the main thread (Universal Clipboard content is fetched over
-    /// the network on access; big images are re-encoded) and calls back on the main actor.
-    func read(_ completion: @escaping @MainActor (Clip?) -> Void) {
+    /// the network on access; big images are re-encoded) and calls back on the main actor. `isCurrent` is false
+    /// if the pasteboard changed while an image was being converted. (If it changed earlier, there is no clip:
+    /// it could mix the old copy's types with the new one's content.)
+    func read(_ completion: @escaping @MainActor (Clip?, _ isCurrent: Bool) -> Void) {
         let deviceId = self.deviceId
+        let changeCount = pasteboard.changeCount
         readQueue.async {
-            let clip = Self.readClip(from: NSPasteboard.general, deviceId: deviceId)
-            DispatchQueue.main.async { MainActor.assumeIsolated { completion(clip) } }
+            let clip = Self.readClip(from: AppEnvironment.pasteboard, deviceId: deviceId) { AppEnvironment.pasteboard.changeCount == changeCount }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { completion(clip, AppEnvironment.pasteboard.changeCount == changeCount) }
+            }
         }
     }
 
-    private nonisolated static func readClip(from pasteboard: NSPasteboard, deviceId: String) -> Clip? {
+    /// Internal rather than private for tests, which use a pasteboard of their own.
+    /// `isUnchanged` is asked once the content is fetched, before converting it.
+    nonisolated static func readClip(from pasteboard: NSPasteboard, deviceId: String, isUnchanged: () -> Bool = { true }) -> Clip? {
         guard let types = pasteboard.types, !types.isEmpty else { return nil }
         let typeSet = Set(types)
         if typeSet.contains(originType) { return nil } // we wrote it
         let sensitive = !typeSet.isDisjoint(with: sensitiveTypes)
 
-        let text = pasteboard.string(forType: .string)
-        let imageTypes: Set<NSPasteboard.PasteboardType> = [.png, .tiff, .init(UTType.jpeg.identifier), .init(UTType.heic.identifier)]
+        // Some apps copy a link only as a URL object, without a plain-text version.
+        let text = pasteboard.string(forType: .string) ?? (typeSet.contains(.fileURL) ? nil : pasteboard.string(forType: .URL))
         let firstIsImage = types.first.map { imageTypes.contains($0) } ?? false
 
         // Office apps, Notes and browsers put image renditions next to copied text; text wins unless
         // the copy really is an image (an image type is the first, most faithful representation).
         if let text, !text.isEmpty, !firstIsImage, !typeSet.contains(.fileURL) {
-            return Clip.text(text, origin: deviceId, sensitive: sensitive)
+            guard isUnchanged() else { return nil }
+            return textClip(text, deviceId: deviceId, sensitive: sensitive)
         }
-        if let image = readImage(pasteboard, types: typeSet, deviceId: deviceId) { return image }
-        // Copied files: only images are supported for now (e.g. from Photos or Finder).
-        if typeSet.contains(.fileURL),
-           let url = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.first as? URL,
-           let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
-           let data = try? Data(contentsOf: url), data.count <= SynclikoProtocol.maxClipSize {
-            return encodeImage(data, deviceId: deviceId)
-        }
-        if let text, !text.isEmpty, !typeSet.contains(.fileURL) { return Clip.text(text, origin: deviceId, sensitive: sensitive) }
-        return nil
-    }
+        // In the order the app offers them, best first, except TIFF: macOS itself adds one next to anything it can
+        // convert, so it's the last resort.
+        let offered = types.filter { imageTypes.contains($0) && $0 != .tiff } + (typeSet.contains(.tiff) ? [.tiff] : [])
 
-    private nonisolated static func readImage(_ pasteboard: NSPasteboard, types: Set<NSPasteboard.PasteboardType>, deviceId: String) -> Clip? {
-        if types.contains(.png), let png = pasteboard.data(forType: .png), png.count <= SynclikoProtocol.maxClipSize {
-            return Clip.make(kind: .image, mime: "image/png", content: png, origin: deviceId)
-        }
-        for type in [NSPasteboard.PasteboardType(UTType.jpeg.identifier), .tiff, .init(UTType.heic.identifier)] where types.contains(type) {
-            if let data = pasteboard.data(forType: type) { return encodeImage(data, deviceId: deviceId) }
-        }
-        return nil
-    }
-
-    private nonisolated static func encodeImage(_ data: Data, deviceId: String) -> Clip? {
-        guard let rep = NSBitmapImageRep(data: data) else { return nil }
-        if let png = rep.representation(using: .png, properties: [:]), png.count <= SynclikoProtocol.maxClipSize {
-            return Clip.make(kind: .image, mime: "image/png", content: png, origin: deviceId)
-        }
-        // Very large screenshots/photos: fall back to JPEG.
-        for quality in [0.9, 0.75, 0.6] {
-            if let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]),
-               jpeg.count <= SynclikoProtocol.maxClipSize {
-                return Clip.make(kind: .image, mime: "image/jpeg", content: jpeg, origin: deviceId)
+        // Copied files: only images are supported for now (e.g. from Photos or Finder). The TIFF next to a file is
+        // not its content: Finder adds the file's icon, and macOS offers that as a picture.
+        if typeSet.contains(.fileURL) {
+            for type in offered where type != .tiff {
+                if let data = pasteboard.data(forType: type), isUnchanged(), let clip = imageClip(data, deviceId: deviceId, sensitive: sensitive) { return clip }
             }
+            let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            guard let url = files.first(where: { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }),
+                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxImageFileSize,
+                  let data = try? Data(contentsOf: url), isUnchanged() else { return nil }
+            return imageClip(data, deviceId: deviceId, sensitive: sensitive)
         }
+        for type in offered {
+            if let data = pasteboard.data(forType: type), isUnchanged(), let clip = imageClip(data, deviceId: deviceId, sensitive: sensitive) { return clip }
+        }
+        if let text, !text.isEmpty, isUnchanged() { return textClip(text, deviceId: deviceId, sensitive: sensitive) }
         return nil
+    }
+
+    private nonisolated static func textClip(_ text: String, deviceId: String, sensitive: Bool) -> Clip? {
+        guard text.utf8.count <= SynclikoProtocol.maxClipSize else { return nil } // the other side would refuse it
+        return Clip.text(text, origin: deviceId, sensitive: sensitive)
+    }
+
+    /// Bigger image files aren't even opened: they couldn't be made to fit in a clip at a sensible quality.
+    private nonisolated static let maxImageFileSize = 200 * 1_048_576
+
+    private nonisolated static let imageTypes: Set<NSPasteboard.PasteboardType> =
+        [.png, .init(UTType.jpeg.identifier), .init(UTType.heic.identifier), .tiff]
+
+    private nonisolated static func imageClip(_ data: Data, deviceId: String, sensitive: Bool) -> Clip? {
+        guard let image = ImageTranscoder.portable(data) else { return nil }
+        return Clip.make(kind: .image, mime: image.mime, content: image.data, origin: deviceId, sensitive: sensitive)
     }
 
     /// Puts a clip received from another device on the pasteboard, tagged so we don't send it back.
@@ -153,15 +161,10 @@ final class PasteboardBridge {
             default: .init(UTType(mimeType: clip.header.mime)?.identifier ?? UTType.data.identifier)
             }
             item.setData(clip.content, forType: type)
-            // Many apps only understand PNG/TIFF; add a PNG rendition for other formats.
-            if type != .png, let rep = NSBitmapImageRep(data: clip.content), let png = rep.representation(using: .png, properties: [:]) {
-                item.setData(png, forType: .png)
-            }
+            // For apps that only understand TIFF, macOS converts it when they paste (public.tiff appears by itself).
         }
-        if markOrigin {
-            item.setString(clip.header.origin, forType: Self.originType)
-            if clip.header.sensitive { item.setString("", forType: Self.concealedType) }
-        }
+        if markOrigin { item.setString(clip.header.origin, forType: Self.originType) }
+        if clip.header.sensitive { item.setString("", forType: Self.concealedType) }
         return item
     }
 }

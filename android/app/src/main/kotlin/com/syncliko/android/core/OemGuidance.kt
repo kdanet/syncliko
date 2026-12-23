@@ -11,8 +11,8 @@ import android.provider.Settings
 /**
  * Vendor skins kill background apps far more aggressively than stock Android. This maps the device's
  * manufacturer to the screens where the user can let Syncliko run (autostart, background activity,
- * "never sleeping" lists). Component names change between OS versions, so every target is resolved
- * before launching and falls back to App info. Background: dontkillmyapp.com.
+ * "never sleeping" lists). Component names change between OS versions, so several are tried in turn, with
+ * App info as the last resort. Background: dontkillmyapp.com.
  */
 object OemGuidance {
     enum class Vendor { SAMSUNG, XIAOMI, HUAWEI, HONOR, OPPO, VIVO, OTHER }
@@ -55,15 +55,13 @@ object OemGuidance {
         ),
     )
 
-    /** Opens the vendor's autostart / background screen, or App info if none resolves. */
+    /**
+     * Opens the vendor's autostart / background screen, or App info if there is none. Just tries each one: asking
+     * PackageManager first doesn't work, because Android 11+ hides other apps from us.
+     */
     fun openAutostart(context: Context) {
-        val pm = context.packageManager
-        val target = autostartTargets[vendor].orEmpty().firstOrNull { component ->
-            runCatching { pm.getActivityInfo(component, 0) }.isSuccess
-        }
-        val intent = target?.let { Intent().setComponent(it) } ?: appDetails(context)
-        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            .onFailure { context.startActivity(appDetails(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        val candidates = autostartTargets[vendor].orEmpty().map { Intent().setComponent(it) } + appDetails(context)
+        candidates.any { runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
     }
 
     fun appDetails(context: Context) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))

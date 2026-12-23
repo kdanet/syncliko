@@ -18,12 +18,12 @@ struct MenuView: View {
                 emptyState
             } else {
                 devicesSection
-                historySection
+                RecentClips()
             }
             Divider().padding(.horizontal, 14).padding(.top, 6)
             footer.padding(6)
         }
-        .frame(width: 320)
+        .frame(width: 340)
         .onAppear { model.refreshPasteboardAccess() }
     }
 
@@ -35,10 +35,9 @@ struct MenuView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Syncliko").font(.headline)
                 HStack(spacing: 5) {
-                    Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(model.statusLine)
+                    Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
+                    Text(model.headline)
                         .lineLimit(1)
-                        .truncationMode(.tail)
                         .contentTransition(.opacity)
                 }
                 .font(.caption)
@@ -51,7 +50,7 @@ struct MenuView: View {
                 .controlSize(.small)
                 .help(model.isPaused ? "Resume syncing" : "Pause syncing")
         }
-        .animation(.smooth, value: model.statusLine)
+        .animation(.smooth, value: model.headline)
     }
 
     private var statusColor: Color {
@@ -64,27 +63,21 @@ struct MenuView: View {
 
     @ViewBuilder private var notices: some View {
         let failed: Bool = { if case .failed = model.status { true } else { false } }()
-        if model.pendingPairing != nil || failed || model.pasteboardAccess != .alwaysAllow || model.updates.available != nil {
+        let update = model.updates.isPostponed ? nil : model.updates.available
+        if model.pendingPairing != nil || failed || model.pasteboardAccess != .alwaysAllow || update != nil {
             VStack(spacing: 8) {
                 if let candidate = model.pendingPairing {
                     PairingRequestCard(name: candidate.request.deviceName, code: candidate.code)
                 }
-                if failed {
-                    NoticeCard(
-                        icon: "network.slash",
-                        tint: .red,
-                        title: "Syncliko can’t accept connections",
-                        message: model.startupError.map { LocalizedStringKey($0) } ?? "Allow Local Network access for Syncliko in System Settings → Privacy & Security, then reopen the app.",
-                        action: nil
-                    )
-                }
-                if let update = model.updates.available {
+                if failed { failureNotice }
+                if let update {
                     NoticeCard(
                         icon: "arrow.down.circle.fill",
                         tint: .accentColor,
                         title: "Syncliko \(update.version) is available",
                         message: "You have version \(model.updates.currentVersion). Download the new disk image and drag Syncliko to Applications.",
-                        action: ("Download", model.updates.openDownload)
+                        action: ("Download", model.updates.openDownload),
+                        dismiss: ("Later", { withAnimation(.smooth) { model.updates.postpone() } })
                     )
                 }
                 if model.pasteboardAccess != .alwaysAllow {
@@ -102,13 +95,28 @@ struct MenuView: View {
         }
     }
 
+    private var failureNotice: some View {
+        let icon = "network.slash"
+        let title: LocalizedStringKey = "Syncliko can’t accept connections"
+        if let error = model.startupError {
+            return NoticeCard(icon: icon, tint: .red, title: title, message: LocalizedStringKey(error), action: nil)
+        }
+        return NoticeCard(
+            icon: icon,
+            tint: .red,
+            title: title,
+            message: "Allow Local Network access for Syncliko in System Settings → Privacy & Security, then reopen the app.",
+            action: ("Open Settings", model.openLocalNetworkSettings)
+        )
+    }
+
     // MARK: First run
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Connect your Android phone").font(.subheadline.weight(.semibold))
             VStack(alignment: .leading, spacing: 9) {
-                Step(n: 1, text: "Install Syncliko on the phone")
+                Step(n: 1, text: "Install Syncliko on the phone", link: ("Get it", AppLinks.website))
                 Step(n: 2, text: "Click Add Device and scan the code")
                 Step(n: 3, text: "Copy on one device, paste on the other")
             }
@@ -134,7 +142,7 @@ struct MenuView: View {
                 DeviceRow(state: state)
             }
             if model.waitingForPhone {
-                Label("Your last copy will reach the phone when it reconnects", systemImage: "clock.arrow.circlepath")
+                Label("Your last copy will reach the phone if it connects within 2 minutes", systemImage: "clock.arrow.circlepath")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
@@ -142,40 +150,6 @@ struct MenuView: View {
             }
         }
         .padding(.bottom, 8)
-    }
-
-    // MARK: Recent
-
-    private var historySection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                SectionTitle("Recent")
-                Spacer()
-                if !model.history.isEmpty {
-                    Button("Clear") { withAnimation(.smooth) { model.clearHistory() } }
-                        .buttonStyle(.plain)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                }
-            }
-            if model.history.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 26, height: 26)
-                    Text("Copy something on your Mac or phone and it shows up here.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-            } else {
-                HistoryList(items: model.history)
-            }
-        }
     }
 
     // MARK: Footer
@@ -186,8 +160,7 @@ struct MenuView: View {
                 MenuActionRow(title: "Add Device…", systemImage: "plus") { showPairing() }
             }
             MenuActionRow(title: "Settings…", systemImage: "gearshape", shortcut: "⌘,") {
-                // Close the menu first, so it doesn't hang over the Settings window.
-                NSApp.keyWindow?.close()
+                closeMenu()
                 WindowPresenter.shared.showSettings()
             }
             .keyboardShortcut(",", modifiers: .command)
@@ -196,14 +169,18 @@ struct MenuView: View {
         }
     }
 
+    /// Before opening a window, so the menu doesn't hang over it.
+    private func closeMenu() { NSApp.keyWindow?.close() }
+
     private func showPairing() {
+        closeMenu()
         model.beginPairing()
         WindowPresenter.shared.showPairing()
     }
 }
 
 /// Section label in the system's menu panel style.
-private struct SectionTitle: View {
+struct SectionTitle: View {
     let title: LocalizedStringKey
     init(_ title: LocalizedStringKey) { self.title = title }
 
@@ -228,6 +205,7 @@ private struct DeviceRow: View {
                 .foregroundStyle(state.online ? .white : .secondary)
                 .frame(width: 28, height: 28)
                 .background(state.online ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Circle())
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.device.name).font(.callout).lineLimit(1)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -237,37 +215,21 @@ private struct DeviceRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 4)
         .animation(.smooth, value: state.online)
+        .accessibilityElement(children: .combine)
+        .help(state.online ? "" : String(localized: "Phones disconnect while their screen is off. If this one is on, check that it’s on the same Wi-Fi or Tailscale and that Syncliko there doesn’t ask to pair again."))
     }
 
     private var subtitle: String {
-        // Phones close the connection while their screen is off and reconnect when it turns on.
-        guard state.online else { return String(localized: "Connects when its screen is on") }
-        return state.route == .tailscale ? String(localized: "Connected · Tailscale") : String(localized: "Connected · Wi-Fi")
-    }
-}
-
-/// Recent clips. The list grows with its content up to a limit and scrolls past it (a bare ScrollView
-/// in a menu bar panel has no height of its own and would collapse to nothing).
-private struct HistoryList: View {
-    @Environment(AppModel.self) private var model
-    let items: [HistoryItem]
-    @State private var contentHeight: CGFloat = 0
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(items) { item in
-                    HistoryRow(item: item, onCopy: { model.restore(item) }, onDelete: { withAnimation(.smooth) { model.delete(item) } })
-                        .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
-                }
+        guard state.online else {
+            // Phones close the connection while their screen is off and reconnect when it turns on. One that
+            // hasn't been here for a day has some other reason.
+            if let seen = state.device.lastSeen, Date().timeIntervalSince(seen) > 24 * 3600 {
+                return String(localized: "Last connected \(seen.formatted(.relative(presentation: .named)))")
             }
-            .padding(.horizontal, 6)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            return String(localized: "Connects when its screen is on")
         }
-        .frame(height: min(max(contentHeight, 44), 300))
-        .scrollIndicators(.never)
-        .scrollBounceBehavior(.basedOnSize)
-        .animation(.smooth(duration: 0.25), value: items)
+        if state.paused { return String(localized: "Syncing is paused on this device") }
+        return state.route == .tailscale ? String(localized: "Connected · Tailscale") : String(localized: "Connected · Wi-Fi")
     }
 }
 
@@ -306,6 +268,7 @@ private struct MenuActionRow: View {
 private struct Step: View {
     let n: Int
     let text: LocalizedStringKey
+    var link: (LocalizedStringKey, URL)?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -315,6 +278,10 @@ private struct Step: View {
                 .background(.tint.opacity(0.15), in: Circle())
                 .foregroundStyle(.tint)
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let link {
+                Spacer(minLength: 0)
+                Link(link.0, destination: link.1).font(.callout)
+            }
         }
     }
 }
@@ -337,6 +304,7 @@ private struct PairingRequestCard: View {
                 Button("Pair") { model.resolvePairing(accept: true) }.buttonStyle(.borderedProminent)
             }
             .controlSize(.small)
+            .disabled(model.isConfirmingPairing)
         }
         .padding(10)
         .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -349,135 +317,28 @@ private struct NoticeCard: View {
     let title: LocalizedStringKey
     let message: LocalizedStringKey
     let action: (LocalizedStringKey, () -> Void)?
+    var dismiss: (LocalizedStringKey, () -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon).foregroundStyle(tint)
+            Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.callout.weight(.semibold))
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let action {
-                    Button(action.0, action: action.1).controlSize(.small)
+                if action != nil || dismiss != nil {
+                    HStack(spacing: 8) {
+                        if let action { Button(action.0, action: action.1) }
+                        if let dismiss { Button(dismiss.0, action: dismiss.1).buttonStyle(.borderless) }
+                    }
+                    .controlSize(.small)
                 }
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
-
-private struct HistoryRow: View {
-    let item: HistoryItem
-    let onCopy: () -> Void
-    let onDelete: () -> Void
-    @State private var hovering = false
-    @State private var copied = false
-    @State private var thumbnail: NSImage?
-
-    var body: some View {
-        Button {
-            onCopy()
-            copied = true
-            Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
-        } label: {
-            HStack(alignment: .center, spacing: 10) {
-                preview
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.callout)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 4) {
-                        Image(systemName: item.direction == .received ? "arrow.down.left" : "arrow.up.right")
-                        Text(subtitle)
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                }
-                if copied {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).transition(.scale.combined(with: .opacity))
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.snappy(duration: 0.15), value: hovering)
-        .animation(.bouncy, value: copied)
-        .help("Copy again")
-        .contextMenu {
-            Button("Copy") { onCopy() }
-            Button("Delete", role: .destructive) { onDelete() }
-        }
-        .task(id: item.id) {
-            guard item.clip.kind == .image, thumbnail == nil else { return }
-            let data = item.clip.content
-            thumbnail = await Task.detached { Self.makeThumbnail(data) }.value
-        }
-    }
-
-    /// Decodes a small thumbnail once instead of the full image on every render.
-    private nonisolated static func makeThumbnail(_ data: Data) -> NSImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 96,
-              ] as CFDictionary) else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-    }
-
-    @ViewBuilder private var preview: some View {
-        switch item.clip.kind {
-        case .image:
-            if let thumbnail {
-                Image(nsImage: thumbnail)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 36, height: 36)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            } else {
-                icon("photo")
-            }
-        case .url:
-            icon("link")
-        case .text:
-            icon("text.alignleft")
-        }
-    }
-
-    private func icon(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(width: 36, height: 36)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-    }
-
-    private var title: String {
-        switch item.clip.kind {
-        case .image:
-            let size = ByteCountFormatter.string(fromByteCount: Int64(item.clip.content.count), countStyle: .file)
-            return String(localized: "Image · \(size)")
-        default:
-            return (item.clip.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
-        }
-    }
-
-    private var subtitle: String {
-        let time = Date().timeIntervalSince(item.date) < 60
-            ? String(localized: "just now")
-            : item.date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
-        if let peer = item.peerName {
-            return item.direction == .received ? String(localized: "From \(peer) · \(time)") : String(localized: "To \(peer) · \(time)")
-        }
-        return time
     }
 }

@@ -19,6 +19,8 @@ data class Hello(
     val appVersion: String,
     val deviceId: String,
     val deviceName: String,
+    /** The user paused syncing on that device: it takes no clips for now. Null from versions before 0.4. */
+    val paused: Boolean? = null,
     val platform: Platform,
     val protocolVersion: Int = SynclikoProtocol.VERSION,
 )
@@ -68,7 +70,12 @@ data class Ack(val id: String)
 data class Ping(val t: Long)
 
 @Serializable
-data class Endpoint(val host: String, val kind: Kind, val port: Int) {
+data class Endpoint(
+    val host: String,
+    /** A kind this version doesn't know is still an address worth trying: it decodes as LAN. */
+    val kind: Kind = Kind.LAN,
+    val port: Int,
+) {
     @Serializable
     enum class Kind {
         @SerialName("lan") LAN,
@@ -81,7 +88,11 @@ data class Endpoint(val host: String, val kind: Kind, val port: Int) {
 data class Endpoints(val endpoints: List<Endpoint>)
 
 @Serializable
-data class ProtocolError(val code: Code, val message: String) {
+data class ProtocolError(
+    /** Unknown codes from newer versions decode as BAD_FRAME, so the message still gets through. */
+    val code: Code = Code.BAD_FRAME,
+    val message: String,
+) {
     @Serializable
     enum class Code {
         @SerialName("version") VERSION,
@@ -141,6 +152,7 @@ object SynclikoProtocol {
     val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
+        coerceInputValues = true // unknown enum values fall back to the default, where a property has one
         encodeDefaults = true
     }
 

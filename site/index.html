@@ -823,7 +823,7 @@ kbd { font: 500 0.86em/1 var(--text); padding: 2px 5px 1px; border: 1px solid va
           <a class="btn primary" href="#install"><svg class="os-icon android" viewBox="3 7.2 18 11" width="24" height="15" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M3.5 18a8.5 8.5 0 0 1 17 0Z M9.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z M16.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M7.4 11.2 5.7 8.3M16.6 11.2l1.7-2.9"/></svg>Download for Android</a>
           <a class="btn" href="#install"><span class="os-icon apple" aria-hidden="true">&#xF8FF;</span><svg class="os-icon mac-fallback" viewBox="0 0 24 24" width="20" height="20" style="display:none" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" d="M4.5 6.5a1.5 1.5 0 0 1 1.5-1.5h12a1.5 1.5 0 0 1 1.5 1.5V16h-15ZM2.5 18.5h19"/></svg>Download for Mac</a>
         </div>
-        <p class="fine">Free · No account · Apple silicon Macs · v0.3.4</p>
+        <p class="fine">Free · No account · Apple silicon Macs · v0.4.0</p>
       </div>
 
       <div class="demo v-dark v-spot">
@@ -1233,7 +1233,7 @@ kbd { font: 500 0.86em/1 var(--text); padding: 2px 5px 1px; border: 1px solid va
           </dl>
         </article>
         <article class="way featured">
-          <div class="way-head"><span class="tag">Recommended</span><h3>Standard</h3><p>Copy as usual and it’s on the Mac.</p></div>
+          <div class="way-head"><span class="tag">Recommended</span><h3>Automatic</h3><p>Copy as usual and it’s on the Mac.</p></div>
           <dl>
             <div><dt>Sends</dt><dd><strong>Automatically</strong>An accessibility service notices a tap on Copy, a “Copied” message or the selection menu closing. It never reads your screen.</dd></div>
             <div><dt>Works in</dt><dd><strong>Most apps</strong>Chrome, messengers, Notes, Gallery and others</dd></div>
@@ -1243,10 +1243,10 @@ kbd { font: 500 0.86em/1 var(--text); padding: 2px 5px 1px; border: 1px solid va
           </dl>
         </article>
         <article class="way">
-          <div class="way-head"><span class="tag">Computer once</span><h3>Pro · ADB</h3><p>Catches every copy Android records.</p></div>
+          <div class="way-head"><span class="tag">Computer once</span><h3>Advanced · ADB</h3><p>Catches every copy Android records.</p></div>
           <dl>
             <div><dt>Sends</dt><dd><strong>Automatically</strong>Android logs every copy in its system log, and Syncliko follows it</dd></div>
-            <div><dt>Works in</dt><dd><strong>Every app</strong>Including ones Standard misses</dd></div>
+            <div><dt>Works in</dt><dd><strong>Every app</strong>Including ones Automatic misses</dd></div>
             <div><dt>Setup</dt><dd><strong>Two commands</strong>Run once from a computer over USB or wireless debugging</dd></div>
             <div><dt>After a restart</dt><dd><strong>One tap</strong>Open Syncliko and allow log access when Android asks</dd></div>
             <div><dt>Notification</dt><dd><strong>A quiet status notification</strong>You can hide it in Settings</dd></div>
@@ -1255,8 +1255,8 @@ kbd { font: 500 0.86em/1 var(--text); padding: 2px 5px 1px; border: 1px solid va
       </div>
       <div class="ways-foot">
         <div>
-          <p><b>Standard and Pro can be on together.</b> Pro catches every copy, and Standard keeps working after a restart until you allow log access.</p>
-          <p><b>Pro setup, once.</b> Needs <code>adb</code> from Android platform-tools.</p>
+          <p><b>Automatic and Advanced can be on together.</b> Advanced catches every copy, and Automatic keeps working after a restart until you allow log access.</p>
+          <p><b>Advanced setup, once.</b> Needs <code>adb</code> from Android platform-tools.</p>
         </div>
         <div class="cmd">
           <pre id="adb-cmd">adb shell pm grant com.syncliko.android android.permission.READ_LOGS
@@ -1308,7 +1308,7 @@ adb shell appops set com.syncliko.android SYSTEM_ALERT_WINDOW allow</pre>
             <li>Download the APK and open it. Allow installs from your browser when Android asks.</li>
             <li>Scan the QR code on your Mac and check that both screens show the same 6-digit code.</li>
             <li>Allow local network access, notifications and unrestricted battery use.</li>
-            <li>Turn on Standard in Accessibility settings. If it’s greyed out, open App info → ⋮ → Allow restricted settings first. Or set up Pro over ADB.</li>
+            <li>Turn on “Syncliko automatic sending” in Accessibility settings. If it’s greyed out, open App info → ⋮ → Allow restricted settings first. Or set up Advanced over ADB.</li>
           </ol>
           <div class="btn-row">
             <a class="btn primary" href="https://github.com/kdanet/syncliko/releases/latest/download/Syncliko.apk"><svg class="os-icon android" viewBox="3 7.2 18 11" width="24" height="15" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M3.5 18a8.5 8.5 0 0 1 17 0Z M9.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z M16.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M7.4 11.2 5.7 8.3M16.6 11.2l1.7-2.9"/></svg>Download APK</a>
@@ -1324,7 +1324,7 @@ adb shell appops set com.syncliko.android SYSTEM_ALERT_WINDOW allow</pre>
 
 <footer>
   <div class="wrap">
-    <span class="foot-brand"><svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true"><rect class="mark-tile" width="100" height="100" rx="22"/><g transform="translate(50 50) scale(0.8) translate(-50 -50)" fill="none" stroke-width="13"><path class="mark-a" d="M66 22H50A14 14 0 0 0 50 50"/><path class="mark-b" d="M50 50A14 14 0 0 1 50 78H34"/></g></svg>Syncliko<span class="foot-ver">0.3.4</span></span>
+    <span class="foot-brand"><svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true"><rect class="mark-tile" width="100" height="100" rx="22"/><g transform="translate(50 50) scale(0.8) translate(-50 -50)" fill="none" stroke-width="13"><path class="mark-a" d="M66 22H50A14 14 0 0 0 50 50"/><path class="mark-b" d="M50 50A14 14 0 0 1 50 78H34"/></g></svg>Syncliko<span class="foot-ver">0.4.0</span></span>
     <span>No analytics, no cookies, no servers. Your clipboard stays between your devices.</span>
     <span class="foot-links"><a class="foot-link" href="how-it-works.html">How it works</a><a class="foot-link" href="https://github.com/kdanet/syncliko" rel="noopener">GitHub</a></span>
   </div>

@@ -65,6 +65,7 @@ class SyncService : LifecycleService() {
                     important = problem != ConnectionProblem.NONE || (capture.proPending && !capture.accessibilityOn),
                     title = when {
                         paused -> getString(R.string.notif_paused)
+                        state is SyncClient.State.Connected && state.peer.paused == true -> getString(R.string.status_paused_on_mac, state.peer.deviceName)
                         state is SyncClient.State.Connected -> getString(
                             if (state.endpoint.kind == Endpoint.Kind.TAILSCALE) R.string.notif_connected_tailscale else R.string.notif_connected,
                             state.peer.deviceName,
@@ -77,7 +78,7 @@ class SyncService : LifecycleService() {
                         paused -> null
                         capture.proPending && !capture.accessibilityOn -> getString(R.string.notif_pro_pending)
                         controller.autoCapture.value && capture.method != CaptureEngine.Method.MANUAL -> getString(R.string.notif_auto_on)
-                        else -> getString(R.string.notif_auto_off)
+                        else -> getString(R.string.notif_auto_off, getString(R.string.action_send_clipboard))
                     },
                 )
             }
@@ -170,7 +171,7 @@ class SyncService : LifecycleService() {
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle(title)
             .setContentText(text)
-            .setColor(0xFF4A56D1.toInt())
+            .setColor(BRAND_COLOR)
             .setContentIntent(open)
             .setDeleteIntent(PendingIntent.getService(this, 3, intent(this).setAction(ACTION_DISMISSED), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true)

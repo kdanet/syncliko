@@ -1,6 +1,7 @@
 package com.syncliko.android.capture
 
 import android.accessibilityservice.AccessibilityService
+import android.app.Notification
 import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
@@ -46,10 +47,11 @@ class CopyAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ->
                 "click".takeIf { CopySignals.isCopyClick(event.text, event.contentDescription) }
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ->
-                "toast".takeIf { CopySignals.isCopiedConfirmation(event.text) }
+                // Posted notifications arrive as the same event; a message with the word "copied" in it isn't a copy.
+                "toast".takeIf { event.parcelableData !is Notification && CopySignals.isCopiedConfirmation(event.text) }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> when {
                 CopySignals.isClipboardOverlay(event.packageName, event.className) -> "overlay"
-                CopySignals.isCopiedConfirmation(event.text) -> "copied-window"
+                CopySignals.isCopiedWindow(event.text) -> "copied-window"
                 else -> null
             }
             else -> null
@@ -57,7 +59,7 @@ class CopyAccessibilityService : AccessibilityService() {
         if (signal != null) {
             menuArmedUntil = 0
             // Which rule fired and where, never the text: enough to diagnose a misfiring heuristic.
-            engine.trigger("a11y:$signal ${event.packageName}/${event.className}", windowSignal = isWindowChange)
+            engine.trigger("a11y:$signal ${event.packageName}/${event.className}", windowSignal = isWindowChange, userSignal = signal == "click")
             return
         }
 
@@ -66,7 +68,7 @@ class CopyAccessibilityService : AccessibilityService() {
         if (isWindowChange && now < menuArmedUntil && event.packageName?.toString() != menuPackage) {
             menuArmedUntil = 0
             // Let focus settle back on the app before taking it for the read.
-            engine.trigger("a11y:menu-closed ${event.packageName}", settleMs = 300, windowSignal = true)
+            engine.trigger("a11y:menu-closed ${event.packageName}", settleMs = 300, windowSignal = true, oneShot = true)
         }
     }
 
@@ -92,7 +94,8 @@ class CopyAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "SynclikoA11y"
-        private const val MENU_ARM_MS = 15_000L
+        /** Long enough to adjust a selection. A read too many does no harm: an old clipboard isn't sent again. */
+        private const val MENU_ARM_MS = 120_000L
         @Volatile var instance: CopyAccessibilityService? = null
             private set
     }

@@ -28,12 +28,13 @@ Every message is one frame. All integers are big-endian.
 - Fixed prefix is 9 bytes.
 - `headerLength` ≤ 65 536. `payloadLength` ≤ 1 048 576. A larger value is a protocol error and closes the connection.
 - The header is a JSON object. Encoders SHOULD emit sorted keys without whitespace. Decoders MUST ignore unknown keys and MUST reject unknown frame types with an `error` frame (and keep the connection open).
+- Unknown values of an endpoint's `kind` and of an error's `code` MUST NOT make the frame undecodable: treat them as `lan` and `badFrame`.
 
 ## 3. Messages
 
 | Type | Name | Direction | Header | Payload |
 |---|---|---|---|---|
-| `0x01` | `hello` | both, first frame | `protocolVersion`, `deviceId`, `deviceName`, `platform` (`macos`\|`android`), `appVersion` | — |
+| `0x01` | `hello` | both, first frame | `protocolVersion`, `deviceId`, `deviceName`, `platform` (`macos`\|`android`), `appVersion`, `paused?` (bool) | — |
 | `0x02` | `pairRequest` | client → server | `token`, `deviceId`, `deviceName`, `platform` | — |
 | `0x03` | `pairResult` | server → client | `accepted` (bool), `deviceId`, `deviceName`, `reason?` | — |
 | `0x10` | `clip` | both | see §4 | first chunk of content |
@@ -50,7 +51,8 @@ Every message is one frame. All integers are big-endian.
 1. TLS handshake (mutual, pinned — see §5 for the pairing exception).
 2. Both sides send `hello`. A `protocolVersion` mismatch → `error{code:"version"}` and close.
 3. The server sends `endpoints`. Both sides MAY send `requestLatest`.
-4. Steady state: `clip`/`clipChunk`/`ack`, `ping` every 45 s. A side that hears nothing for 120 s closes the connection.
+4. Either side MAY send `hello` again when its name or `paused` changes; it doesn't restart the session. `paused: true` means the user paused syncing there: the device takes no clips for now, so the other side doesn't send any and says so instead of reporting them as delivered.
+5. Steady state: `clip`/`clipChunk`/`ack`, `ping` every 45 s. A side that hears nothing for 120 s closes the connection.
 
 ## 4. Clips
 
@@ -71,15 +73,21 @@ Every message is one frame. All integers are big-endian.
 - Content larger than **262 144 bytes** (256 KiB) is split: the `clip` frame carries bytes `[0, 256KiB)`, then `clipChunk` frames with increasing `offset` follow until `size` is reached. Frames of other types MAY be interleaved.
 - The receiver verifies `sha256` once all bytes arrive, writes the content to the local clipboard, and sends `ack{id}`.
 - Maximum `size` is **20 MiB**. Larger content is not sent.
+- Only the newest copy matters. A sender MAY abandon a chunked clip when a newer clip is ready; the receiver drops the incomplete one.
+- `kind` is `url` when the trimmed text is a single link: it starts with `http://` or `https://` (in any case), contains no whitespace and has a host. Both implementations apply this same rule.
+- A sender waiting for an `ack` MUST allow for the transfer itself: a 20 MiB image takes longer than any fixed timeout on a slow link.
 
 ### Echo suppression
 
 - Each side keeps the `sha256` of the last clip it **received**. When the local clipboard changes and the new content's hash equals it, the change is not sent.
+- A receiver ignores a clip whose `id` it already received (a clip is sent again if its `ack` got lost).
 - macOS additionally tags pasteboard items it writes with type `com.syncliko.origin`. Android adds the extra `com.syncliko.origin` to `ClipDescription`.
 
 ### Latest-wins and `requestLatest`
 
-The receiver of `requestLatest` answers with its most recent local clip if it is younger than **120 s**. Otherwise it does not answer. A clip whose `createdAt` is older than the receiver's current clipboard is still applied (clocks are not trusted); ordering is arrival order.
+The receiver of `requestLatest` answers with its most recent clip if it is younger than **120 s**, the requester hasn't acknowledged it yet and it didn't originate there. Otherwise it does not answer: sending an old clip again would overwrite whatever was copied on the requester since.
+
+Ordering is arrival order (clocks are not trusted), with one exception. If both sides copied something while apart, both deliver it within the first **5 s** of the new connection (plus 1 s per 100 KB, for big clips on slow links). There the clip with the later `createdAt` wins on both sides, and the other one goes only to history.
 
 ## 5. Pairing
 
@@ -89,7 +97,7 @@ The receiver of `requestLatest` answers with its most recent local clip if it is
    ```
    `h` lists candidate hosts: LAN IPv4 addresses, Tailscale 100.x addresses, Tailscale MagicDNS name.
 2. The client connects to any host, pins the server certificate against `fp`, and presents its own certificate.
-3. During the pairing window the server accepts **unknown** client certificates on a *provisional* connection. The only allowed first frame there is `pairRequest`. Anything else → close.
+3. During the pairing window the server accepts **unknown** client certificates on a *provisional* connection. The only allowed first frame there is `pairRequest`. Anything else → close. A client the server already trusts may send `pairRequest` too (it was unpaired on the client only); it is confirmed like any other.
 4. The server checks `token` (constant-time compare, single use), asks the user to confirm on the Mac, stores the client's certificate fingerprint, and replies with `pairResult{accepted:true}`. Then the session continues normally from the `hello` step.
 5. Base64url is used without padding (RFC 4648 §5).
 

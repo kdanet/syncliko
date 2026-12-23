@@ -13,15 +13,14 @@
     <string name="onb_step2">Нажмите «Добавить устройство…»</string>
     <string name="onb_step3">Отсканируйте код этим телефоном</string>
     <string name="onb_scan">Сканировать QR-код</string>
-    <string name="onb_paste">Вставить ссылку для связи</string>
+    <string name="onb_paste">Вставить ссылку для добавления</string>
     <string name="pair_connecting">Подключаемся к Mac…</string>
     <string name="pair_confirm_title">Подтвердите на Mac</string>
-    <string name="pair_confirm_body">Проверьте, что на %1$s тот же код, и нажмите там «Связать».</string>
+    <string name="pair_confirm_body">Проверьте, что на %1$s тот же код, и нажмите там «Добавить».</string>
     <string name="pair_failed_title">Не удалось связать устройства</string>
-    <string name="pair_scan_again">Сканировать снова</string>
     <string name="pair_error_not_code">Это не код для связи Syncliko.</string>
-    <string name="pair_error_scanner">Не удалось открыть сканер QR-кодов (%1$s). Отсканируйте код приложением «Камера» или скопируйте ссылку и нажмите «Вставить ссылку для сопряжения».</string>
-    <string name="pair_error_rejected">Сопряжение отклонено на Mac.</string>
+    <string name="pair_error_scanner">Не удалось открыть сканер QR-кодов (%1$s). Отсканируйте код приложением «Камера» или нажмите на Mac «Скопировать ссылку», перешлите её на этот телефон и нажмите «%2$s».</string>
+    <string name="pair_error_rejected">На Mac нажали «Отклонить».</string>
     <string name="pair_error_certificate">Сертификат Mac не совпадает с QR-кодом. Откройте новый код на Mac и попробуйте снова.</string>
     <string name="pair_error_unreachable">Mac недоступен. Проверьте, что оба устройства в одной сети Wi-Fi или подключены через Tailscale.</string>
     <string name="pair_error_expired">Код устарел или уже использован. Откройте новый код на Mac.</string>
@@ -46,18 +45,18 @@
     <string name="problem_forgot_body">Скорее всего, телефон удалили в настройках Mac. Свяжите устройства заново.</string>
     <string name="problem_identity_title">У %1$s новый сертификат</string>
     <string name="problem_identity_body">Сертификат Mac изменился, например после переустановки. Свяжите устройства заново.</string>
+    <string name="problem_key_title">Ключ этого телефона перестал работать</string>
+    <string name="problem_key_body">Android больше не может его прочитать, например после обновления системы. Свяжите устройства заново, и будет создан новый ключ.</string>
     <string name="action_pair_again">Связать заново</string>
 
     <!-- Home: automatic sending -->
     <string name="auto_title">Автоотправка</string>
-    <string name="auto_state_pro">Включена · режим Pro</string>
-    <string name="auto_state_standard">Включена · стандартный режим</string>
+    <string name="auto_state_pro">Включена · расширенный режим</string>
+    <string name="auto_state_standard">Включена</string>
     <string name="auto_state_off">Выключена</string>
     <string name="auto_state_needs_setup">Остался один шаг</string>
-    <string name="auto_body_active">Всё скопированное сразу попадает на Mac.</string>
-    <string name="auto_body_setup">Разрешите Syncliko в спецвозможностях — и всё скопированное само окажется на Mac, как на iPhone.</string>
+    <string name="auto_body_setup">Разрешите Syncliko в спецвозможностях, и всё скопированное само окажется на Mac.</string>
     <string name="auto_body_off">Скопированное можно отправить одним касанием: меню выделения, «Поделиться» или плитка.</string>
-    <string name="action_set_up">Настроить</string>
 
     <!-- Home: manual sending -->
     <string name="how_title">Как отправить вручную</string>
@@ -94,7 +93,7 @@
 
     <!-- Send results -->
     <string name="send_sent">Отправлено на %1$s</string>
-    <string name="send_queued">%1$s не в сети. Отправим, когда подключится</string>
+    <string name="send_queued">%1$s не в сети. Отправим, если подключится в течение 2 минут</string>
     <string name="send_nothing">Буфер обмена пуст</string>
     <string name="send_duplicate">Уже на %1$s</string>
     <string name="send_paused">Синхронизация на паузе</string>
@@ -107,13 +106,11 @@
     <string name="mode_standard_title">Автоматически</string>
     <string name="mode_standard_body">Использует спецвозможности, чтобы заметить нажатие «Копировать». Содержимое экрана не читается. Работает в большинстве приложений.</string>
     <string name="mode_standard_action">Открыть спецвозможности</string>
-    <string name="mode_standard_hint">Найдите «Syncliko: автоотправка» (на Samsung — в «Установленных приложениях») и включите. Если переключатель неактивен: «О приложении» → ⋮ → «Разрешить ограниченные настройки», затем повторите.</string>
-    <string name="action_app_info">О приложении</string>
     <string name="mode_pro_title">Расширенный · через компьютер</string>
     <string name="mode_pro_body">Самый надёжный: ловит любое копирование в любом приложении. Разовая настройка с компьютера.</string>
     <string name="mode_pro_step_overlay">Разрешите «Поверх других приложений»</string>
     <string name="mode_pro_step_overlay_done">«Поверх других приложений» разрешено</string>
-    <string name="mode_pro_step_overlay_a11y">Не нужно, пока включён стандартный режим</string>
+    <string name="mode_pro_step_overlay_a11y">«Поверх других приложений» не нужно, пока включён режим выше</string>
     <string name="mode_pro_step_adb">Подключите телефон к компьютеру с ADB и выполните:</string>
     <string name="mode_pro_copy">Копировать команду</string>
     <string name="mode_pro_copied">Команда скопирована</string>
@@ -121,7 +118,7 @@
     <string name="mode_pro_pending">Android ещё не подтвердил доступ к журналам устройства. Если он спрашивал — выберите «Разрешить». Не видели запроса? Запросите снова.</string>
     <string name="mode_pro_request">Запросить доступ снова</string>
     <string name="mode_state_pending">Нужно подтверждение</string>
-    <string name="auto_state_pro_pending">Режим Pro · ждёт доступа к журналам</string>
+    <string name="auto_state_pro_pending">Расширенный режим · ждёт доступа к журналам</string>
     <string name="mode_state_active">Активен</string>
     <string name="mode_state_ready">Готов</string>
     <string name="mode_state_off">Не настроен</string>
@@ -156,13 +153,12 @@
     <string name="notif_connecting">Подключение к %1$s…</string>
     <string name="notif_paused">Синхронизация на паузе</string>
     <string name="notif_auto_on">Скопированное отправляется автоматически</string>
-    <string name="notif_auto_off">Нажмите «Отправить буфер», чтобы отправить копию</string>
+    <string name="notif_auto_off">Нажмите «%1$s», чтобы отправить копию</string>
     <string name="notif_problem">Свяжите устройства заново в Syncliko</string>
     <string name="tile_not_paired">Нет связи с Mac</string>
     <string name="tile_offline">Не в сети</string>
     <string name="action_pause">Пауза</string>
     <string name="action_pair">Связать</string>
-    <string name="action_continue">Продолжить</string>
     <string name="action_finish_setup">Завершить настройку</string>
     <string name="pair_try_again">Попробовать снова</string>
     <string name="notif_pro_pending">Откройте Syncliko, чтобы возобновить автоотправку</string>
@@ -176,7 +172,6 @@
     <string name="setup_autostart_sub">Оболочка %1$s закрывает фоновые приложения. Разрешите Syncliko запускаться и работать в фоне.</string>
     <string name="setup_restricted">Работа в фоне ограничена</string>
     <string name="setup_restricted_sub">Syncliko не может оставаться на связи. Выберите для батареи режим «Без ограничений».</string>
-    <string name="mode_badge_recommended">Рекомендуется</string>
     <string name="advanced_title">Для опытных пользователей</string>
     <string name="a11y_explain_title">Что видит Syncliko</string>
     <string name="a11y_explain_body">Android предупреждает, что приложения спецвозможностей могут видеть экран и управлять телефоном. Syncliko только ждёт момента, когда вы нажимаете «Копировать» или появляется «Скопировано», и после этого читает буфер. Он не читает текст на экране, ничего не нажимает и отправляет данные только на ваш Mac.</string>
@@ -192,4 +187,45 @@
     <string name="alert_channel">Проблемы, требующие действия</string>
     <string name="alert_title">Syncliko потеряла связь с %1$s</string>
     <string name="notif_setting_hosted">Не показывается: пока включена автоотправка через спецвозможности, Android и без него держит Syncliko в работе.</string>
+
+    <!-- Pairing problems -->
+    <string name="pair_error_not_confirmed">На Mac никто не подтвердил связь вовремя. Откройте новый код и попробуйте снова.</string>
+    <string name="pair_error_lost">Связь с Mac прервалась. Попробуйте снова.</string>
+    <!-- What happened to a copy -->
+    <string name="send_unsupported">Отправить можно только текст и изображения</string>
+    <string name="send_not_paired">Сначала свяжите Syncliko с Mac</string>
+    <string name="send_paused_on_mac">Не отправлено: на %1$s синхронизация на паузе</string>
+    <string name="status_paused_on_mac">Пауза на %1$s</string>
+    <string name="status_paused_on_mac_body">Включите синхронизацию в Syncliko на Mac</string>
+    <string name="status_pair_again_hint">Свяжите устройства заново, чтобы подключиться</string>
+    <!-- Recent -->
+    <string name="history_pinned">Закреплено</string>
+    <string name="history_pin">Закрепить</string>
+    <string name="history_unpin">Открепить</string>
+    <string name="history_open">Открыть ссылку</string>
+    <string name="history_show">Показать</string>
+    <string name="history_hide">Скрыть</string>
+    <string name="history_secret">Пароль или код</string>
+    <string name="history_blank">Пустой текст</string>
+    <string name="history_not_delivered">Не отправлено</string>
+    <string name="history_cleared">Недавние очищены</string>
+    <string name="history_deleted">Удалено</string>
+    <string name="action_undo">Вернуть</string>
+    <string name="history_copy_failed">Android не принял эту копию</string>
+    <string name="history_search">Поиск</string>
+    <string name="history_search_hint">Поиск по копиям</string>
+    <string name="history_search_close">Закрыть поиск</string>
+    <string name="history_nothing_found">Ничего не найдено</string>
+    <string name="hide_secrets">Скрывать пароли в «Недавних»</string>
+    <string name="hide_secrets_sub">Копии, помеченные как секрет, видны как «Пароль или код», пока вы их не откроете</string>
+    <!-- Accessibility -->
+    <string name="state_done">Готово</string>
+    <string name="state_todo">Ещё не сделано</string>
+    <string name="state_expanded">Развёрнуто</string>
+    <string name="state_collapsed">Свёрнуто</string>
+    <string name="setup_notifications_sub_hosted">Чтобы Syncliko сообщил, если нужно заново связать Mac</string>
+    <string name="action_dismiss">Не сейчас</string>
+    <string name="history_waiting">Ждёт Mac</string>
+    <string name="history_open_failed">Нет приложения, которое откроет эту ссылку</string>
+    <string name="pair_error_already_known">Этот телефон ещё есть в списке на Mac. Удалите его там (Настройки → Устройства) или обновите Syncliko на Mac и попробуйте снова.</string>
 </resources>

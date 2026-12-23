@@ -20,6 +20,7 @@ public final class SyncSession: @unchecked Sendable {
     }
 
     public let id = UUID()
+    let startedAt = Date()
     public let queue: DispatchQueue
     private let connection: NWConnection
     private var decoder = FrameDecoder()
@@ -68,8 +69,38 @@ public final class SyncSession: @unchecked Sendable {
         }
     }
 
+    /// Sends a clip. Only the newest one matters, so it replaces a big clip that is still on its way (the receiver
+    /// drops the unfinished one); otherwise a copied word would wait behind the 20 MB image copied before it.
     public func send(_ clip: Clip) {
-        for message in clip.messages() { send(message) }
+        queue.async { [self] in
+            guard !closed else { return }
+            if clip.messageCount() == 1 {
+                outgoing = nil
+                send(clip.message(at: 0))
+            } else {
+                outgoing = (clip, 0)
+                sendChunks()
+            }
+        }
+    }
+
+    /// The clip being sent in chunks, and the next chunk.
+    private var outgoing: (clip: Clip, next: Int)?
+    private var chunksInFlight = 0
+    /// Enough to keep the link busy (1 MB) without handing a whole clip to the network stack, where it could
+    /// no longer be withdrawn and would hold up pongs and acks.
+    private static let maxChunksInFlight = 4
+
+    private func sendChunks() {
+        while !closed, chunksInFlight < Self.maxChunksInFlight, let (clip, next) = outgoing {
+            outgoing = next + 1 < clip.messageCount() ? (clip, next + 1) : nil
+            chunksInFlight += 1
+            connection.send(content: SynclikoProtocol.encode(clip.message(at: next)).encoded(), completion: .contentProcessed { [weak self] error in
+                guard let self else { return }
+                chunksInFlight -= 1
+                if let error { close(reason: "send failed: \(error)") } else { sendChunks() }
+            })
+        }
     }
 
     /// Sends a final message, then closes once it has been flushed (or after 1 s).
@@ -87,6 +118,7 @@ public final class SyncSession: @unchecked Sendable {
         queue.async { [self] in
             guard !closed else { return }
             closed = true
+            outgoing = nil
             pingTimer?.cancel()
             connection.cancel()
             handler?(self, .closed(reason))

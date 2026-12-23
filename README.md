@@ -38,6 +38,7 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ./gradlew :app:assembleDebug                         # → app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :core:protocol:test :core:transport:test   # JVM tests (vectors, TLS loopback)
+./gradlew :app:testDebugUnitTest :app:lintDebug      # app tests; lint also catches APIs missing on Android 12
 ```
 
 Or open `android/` in Android Studio.
@@ -56,8 +57,8 @@ reads the clipboard and gives focus back. All of this runs in [`capture/`](andro
 
 | Mode | Signal | Setup |
 |---|---|---|
-| **Pro** (ADB) | `ClipboardService` logs "Denying clipboard access to com.syncliko.android" on every copy; the app follows logcat | Once: `adb shell pm grant com.syncliko.android android.permission.READ_LOGS && adb shell appops set com.syncliko.android SYSTEM_ALERT_WINDOW allow` |
-| **Standard** | Accessibility: a tap on "Copy", a "Copied" toast, the text-selection menu closing | Accessibility settings → "Syncliko automatic sending". On Samsung, sideloaded apps first need App info → ⋮ → Allow restricted settings |
+| **Pro** (ADB; "Advanced" in the app) | `ClipboardService` logs "Denying clipboard access to com.syncliko.android" on every copy; the app follows logcat | Once: `adb shell pm grant com.syncliko.android android.permission.READ_LOGS && adb shell appops set com.syncliko.android SYSTEM_ALERT_WINDOW allow` |
+| **Standard** ("Automatic" in the app) | Accessibility: a tap on "Copy", a "Copied" toast, the text-selection menu closing | Accessibility settings → "Syncliko automatic sending". On Samsung, sideloaded apps first need App info → ⋮ → Allow restricted settings |
 | **Manual** | Selection menu "Send to Mac", Share, Quick Settings tile, notification button, opening the app | Nothing |
 
 Both automatic modes can be on at the same time; signals are debounced, and overlapping reads queue instead of being dropped.
@@ -70,8 +71,8 @@ Known platform behavior:
 - **"Syncliko pasted from your clipboard" toast:** Android 12+ shows it whenever an app reads clipboard content
   from another app. It can't be turned off by the app.
 - On Android 15+ the text-selection toolbar is drawn by SystemUI and tapping "Copy" in it produces no click event.
-  Standard mode arms when that menu appears and reads once it closes; if nothing was copied the hash is unchanged
-  and nothing is sent.
+  Standard mode arms when that menu appears and reads once it closes. Android stamps every copy with its time, so if
+  nothing was copied, nothing is sent, and the same text copied again counts as a new copy.
 
 Diagnostics: `adb shell setprop log.tag.SynclikoA11y DEBUG` logs accessibility signals;
 `adb logcat -s SynclikoCapture SynclikoFocus SynclikoLogcat` shows every capture.
@@ -95,11 +96,15 @@ Interop test of the Kotlin client against the Swift server:
   the same 6-digit code derived from both fingerprints, and the user compares them before clicking Pair on the Mac.
   `syncliko://pair` links opened from outside the app (browser, camera) always ask for confirmation, and warn when
   they would replace the current Mac.
-- **Server limits (Mac):** clip frames are ignored until a peer is authenticated. At most 2 partial clips per
+- **Server limits (Mac):** clip frames are ignored until a peer is authenticated. One partial clip per
   connection, and sizes are validated. Connections time out at 10 s without TLS and 15 s without hello/pairRequest.
-  At most 16 sessions, 4 of them unauthenticated. A pending confirmation times out after 120 s.
+  At most 16 sessions, 4 of them unauthenticated; the oldest one without TLS makes room for a new one, so idle
+  connections can't lock the phone out. A pending confirmation times out after 120 s.
 - **Delivery:** clips are acknowledged. An unacknowledged clip is re-sent after reconnecting. A copy made while
-  the other side was offline is delivered on reconnect if it is younger than 2 minutes (both directions).
+  the other side was offline is delivered on reconnect if it is younger than 2 minutes (both directions). If both
+  sides copied something meanwhile, the newer copy wins on both. A clip that was delivered is never sent again by
+  itself: not after a reconnect, and not by opening the app.
+- **Pause** is told to the other side, which then says "paused" instead of "sent".
 - **Staying alive on Android:**
   - a `connectedDevice` foreground service;
   - a WorkManager watchdog every 15 min;
@@ -130,7 +135,9 @@ Interop test of the Kotlin client against the Swift server:
 - **Privacy:**
   - Everything you copy is synced and kept in history, including passwords and 2FA codes. Copies that the source
     app marks as secret (`org.nspasteboard.ConcealedType` on the Mac, `EXTRA_IS_SENSITIVE` on Android) carry a
-    `sensitive` flag, and the receiving side sets the same mark on its clipboard. Nothing is filtered.
+    `sensitive` flag, and the receiving side sets the same mark on its clipboard. Nothing is filtered, but Recent
+    shows such copies as "Password or code" until you reveal them (can be turned off in Settings).
+  - On the Mac the history folder is readable only by you. Settings → General → Keep in Recent turns history off.
   - The Mac reads the pasteboard only when a phone can receive it.
   - Pairing data is excluded from backups and device-to-device transfer.
 
@@ -154,7 +161,9 @@ To edit in Xcode, run `xcodegen generate` in `mac/` and open `Syncliko.xcodeproj
 scripting Finder.
 
 UI snapshots (Debug builds only): `build/DerivedData/Build/Products/Debug/Syncliko.app/Contents/MacOS/Syncliko
--SynclikoSnapshot /tmp/shots` renders the menu, settings and pairing window in light and dark on made-up data and
+-SynclikoSnapshot /tmp/shots` renders the menu, settings and pairing window in light and dark on made-up data. It also
+moves the pointer, clicks a clip, presses ⌘1 and ⌘2, searches and undoes (on a pasteboard of its own), prints `ok` or
+`FAIL` for each, and
 quits. Add `-AppleLanguages '(en)'` for English.
 
 On first use:
@@ -168,8 +177,9 @@ On first use:
 cd mac/Packages/SynclikoCore && swift test
 ```
 
-This covers framing, chunking, pairing URLs, the shared vectors, and real mutual TLS on localhost (pairing, both
-directions, a 700 KB chunked image, rejection of unknown devices, wrong pins and bad tokens).
+This covers framing, chunking, pairing URLs, the shared vectors, and real mutual TLS on localhost (pairing, pairing again,
+both directions, 20 MB images, pausing, idle connections, keeping the port, rejection of unknown devices, wrong pins and
+bad tokens).
 After a protocol change, regenerate the vectors with `SYNCLIKO_WRITE_VECTORS=1 swift test`.
 
 ### `syncliko-probe` — a fake phone
@@ -181,7 +191,12 @@ swift run syncliko-probe connect                                       # reconne
 swift run syncliko-probe serve                                         # a fake Mac that auto-accepts pairing
 ```
 
-Lines typed on stdin are sent as clips, and received clips are printed with their latency.
+Lines typed on stdin are sent as clips, and received clips are printed with their latency. A line like `@60 text` is sent
+as if it was copied 60 seconds ago, to test which of two copies wins. `SYNCLIKO_PROBE_NAME` names the fake phone.
+A Debug build is a separate app (`com.syncliko.mac.debug`): its settings, history, key and port (47824) are its own, so it
+can run next to the installed Syncliko. With `-SynclikoPasteboard <name>` it syncs a named pasteboard instead of the real
+clipboard and doesn't announce itself over Bonjour, which is what end-to-end tests should use.
+
 Debug builds of the app accept `--args -SynclikoAutoPair YES -SynclikoAutoAcceptPairing YES`. The app then opens a
 pairing window on launch, logs the invite URL (`/usr/bin/log show --predicate 'subsystem == "com.syncliko.mac"'`)
 and accepts pairing without the confirmation click.

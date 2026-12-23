@@ -14,7 +14,8 @@ struct SynclikoApp: App {
         if Snapshot.directory != nil {
             let preview = Snapshot.makeModel()
             _model = State(initialValue: preview)
-            DispatchQueue.main.async { Snapshot.run(preview) }
+            // Not from a main queue block: the snapshots wait for async work (thumbnails, focus) that needs that queue.
+            RunLoop.main.perform { MainActor.assumeIsolated { Snapshot.run(preview) } }
             return
         }
         if UserDefaults.standard.bool(forKey: "SynclikoSettingsPreview") {
@@ -44,7 +45,21 @@ struct SynclikoApp: App {
             MenuBarIcon(model: model)
         }
         .menuBarExtraStyle(.window)
+        .commands {
+            // SwiftUI gives an app without windows neither ⌘W nor a Settings command.
+            CommandGroup(replacing: .newItem) {
+                Button("Close") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { WindowPresenter.shared.showSettings() }.keyboardShortcut(",")
+            }
+        }
     }
+}
+
+/// Syncliko's windows close with Esc, like other utility windows.
+private final class UtilityWindow: NSWindow {
+    override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }
 
 /// With the menu bar icon hidden there is no other way in, so opening Syncliko again shows Settings,
@@ -86,7 +101,7 @@ final class WindowPresenter {
     private var settingsWindow: NSWindow?
     private weak var model: AppModel?
 
-    /// Settings in the standard Mac form: General, Devices and About as toolbar tabs.
+    /// Settings in the standard Mac form: General, Recent, Devices and About as toolbar tabs.
     func showSettings() {
         guard let model else { return }
         if settingsWindow == nil {
@@ -101,9 +116,10 @@ final class WindowPresenter {
                 tabs.addTabViewItem(item)
             }
             tab("General", "gearshape", GeneralSettings())
+            tab("Recent", "clock.arrow.circlepath", RecentSettings())
             tab("Devices", "smartphone", DevicesSettings())
             tab("About", "info.circle", AboutSettings())
-            let window = NSWindow(contentViewController: tabs)
+            let window = UtilityWindow(contentViewController: tabs)
             // Content runs under the toolbar, as in SwiftUI's own Settings window: the forms inset themselves once.
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.toolbarStyle = .preference
@@ -131,7 +147,7 @@ final class WindowPresenter {
         guard let model else { return }
         if window == nil {
             let host = NSHostingController(rootView: PairingView(onClose: { [weak self] in self?.window?.close() }).environment(model))
-            let window = NSWindow(contentViewController: host)
+            let window = UtilityWindow(contentViewController: host)
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
@@ -141,6 +157,7 @@ final class WindowPresenter {
             window.center()
             NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
                 MainActor.assumeIsolated {
+                    // A request on screen stays answerable from the menu; the phone gives up by itself in 2 minutes.
                     if model.pendingPairing == nil { model.endPairing() }
                 }
             }
@@ -160,12 +177,19 @@ private struct MenuBarIcon: View {
     @State private var flow = GlyphFlow()
 
     var body: some View {
-        Image(nsImage: Self.glyph(connected: model.isConnected, flow: flow.progress, outgoing: flow.outgoing))
-            .opacity(model.isPaused ? 0.45 : 1)
-            .accessibilityLabel("Syncliko")
+        Image(nsImage: glyph)
             .onChange(of: model.activityPulse) {
+                guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
                 flow.play(outgoing: model.lastActivity == .sent)
             }
+    }
+
+    /// MenuBarExtra takes only the image from its label, not modifiers such as opacity or an accessibility
+    /// label, so the image carries both.
+    private var glyph: NSImage {
+        let image = Self.glyph(connected: model.isConnected, paused: model.isPaused, flow: flow.progress, outgoing: flow.outgoing)
+        image.accessibilityDescription = "Syncliko, \(model.statusLine)"
+        return image
     }
 
     /// The S's centre line on the mark's 100-unit grid, from the top terminal to the bottom one.
@@ -180,7 +204,7 @@ private struct MenuBarIcon: View {
     }()
 
     /// `flow` is the animation progress (0…1) or nil when idle.
-    static func glyph(connected: Bool, flow: Double? = nil, outgoing: Bool = true) -> NSImage {
+    static func glyph(connected: Bool, paused: Bool = false, flow: Double? = nil, outgoing: Bool = true) -> NSImage {
         let image = NSImage(size: NSSize(width: 14, height: 18), flipped: true) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             // Grid → points: the S is 16 pt tall, centred in the image.
@@ -190,6 +214,7 @@ private struct MenuBarIcon: View {
             ctx.translateBy(x: -50, y: -50)
             ctx.setLineCap(.butt)
             ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setAlpha(paused ? 0.4 : 1)
 
             guard connected else {
                 ctx.addPath(centreLine.copy(strokingWithWidth: 15, lineCap: .butt, lineJoin: .miter, miterLimit: 4))

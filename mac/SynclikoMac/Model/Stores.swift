@@ -3,15 +3,25 @@ import SynclikoProtocol
 import SynclikoTransport
 import SystemConfiguration
 
+/// Syncliko's folder in Application Support. History holds whatever was copied, passwords included, so only
+/// this user may look inside.
+private enum PrivateFolder {
+    static func make(_ path: String) -> URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(path, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // Folders made by versions before 0.4 were readable by other users of this Mac.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        return dir
+    }
+}
+
 /// Paired devices, persisted as JSON in Application Support.
 struct DeviceStore {
     private let url: URL
 
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Syncliko", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        url = dir.appendingPathComponent("devices.json")
+        url = PrivateFolder.make(AppEnvironment.folder).appendingPathComponent("devices.json")
     }
 
     func load() -> [PairedDevice] {
@@ -56,7 +66,14 @@ struct HistoryStore {
         var direction: HistoryItem.Direction
         var peerName: String?
         var date: Date
+        /// Absent in files written before 0.4.
+        var pinned: Bool?
     }
+
+    /// Contents from this size on are memory-mapped from their file: thirty photos in history then cost
+    /// address space, not RAM. The files are written once and never modified in place, so a mapping stays valid
+    /// even after its file is deleted.
+    private static let mappingThreshold = 64 * 1024
 
     private let dir: URL
     private var index: URL { dir.appendingPathComponent("index.json") }
@@ -64,9 +81,7 @@ struct HistoryStore {
     private static let writer = DispatchQueue(label: "syncliko.history", qos: .utility)
 
     init() {
-        dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Syncliko/history", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        dir = PrivateFolder.make(AppEnvironment.folder + "/history")
     }
 
     private static func safeName(_ id: String) -> String? {
@@ -74,32 +89,50 @@ struct HistoryStore {
         id.range(of: #"^[A-Za-z0-9-]{1,64}$"#, options: .regularExpression) != nil ? id : nil
     }
 
+    private static func read(_ url: URL, size: Int) -> Data? {
+        try? Data(contentsOf: url, options: size >= mappingThreshold ? .alwaysMapped : [])
+    }
+
     func load() -> [HistoryItem] {
         guard let data = try? Data(contentsOf: index),
               let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
         return entries.compactMap { entry in
             guard let name = Self.safeName(entry.header.id),
-                  let content = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
-            return HistoryItem(clip: Clip(header: entry.header, content: content), direction: entry.direction, peerName: entry.peerName, date: entry.date)
+                  let content = Self.read(dir.appendingPathComponent(name), size: entry.header.size),
+                  content.count == entry.header.size else { return nil }
+            return HistoryItem(clip: Clip(header: entry.header, content: content), direction: entry.direction, peerName: entry.peerName,
+                               date: entry.date, pinned: entry.pinned ?? false)
         }
     }
 
-    func save(_ items: [HistoryItem]) {
+    /// Writes the list in the background. `stored` then gets the big contents of newly written clips, mapped
+    /// from their files, to replace the copies in memory.
+    func save(_ items: [HistoryItem], stored: @escaping @MainActor @Sendable ([String: Data]) -> Void = { _ in }) {
         let dir = self.dir, index = self.index
         let snapshot = items
         Self.writer.async {
             var keep: Set<String> = ["index.json"]
             var entries: [Entry] = []
+            var mapped: [String: Data] = [:]
             for item in snapshot {
                 guard let name = Self.safeName(item.clip.id) else { continue }
                 keep.insert(name)
                 let file = dir.appendingPathComponent(name)
-                if !FileManager.default.fileExists(atPath: file.path) { try? item.clip.content.write(to: file, options: .atomic) }
-                entries.append(Entry(header: item.clip.header, direction: item.direction, peerName: item.peerName, date: item.date))
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    do { try item.clip.content.write(to: file, options: .atomic) } catch { continue }
+                    if item.clip.content.count >= Self.mappingThreshold { mapped[item.id] = Self.read(file, size: item.clip.content.count) }
+                }
+                entries.append(Entry(header: item.clip.header, direction: item.direction, peerName: item.peerName, date: item.date, pinned: item.pinned))
             }
             try? JSONEncoder().encode(entries).write(to: index, options: .atomic)
             let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
             for file in files where !keep.contains(file) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(file)) }
+            if !mapped.isEmpty {
+                DispatchQueue.main.async { [mapped] in MainActor.assumeIsolated { stored(mapped) } }
+            }
         }
     }
+
+    /// Waits for pending writes (before the app quits).
+    static func flush() { writer.sync {} }
 }

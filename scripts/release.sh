@@ -40,7 +40,8 @@ export SYNCLIKO_KEY_ALIAS=syncliko
 SYNCLIKO_KEYSTORE_PASSWORD=$(security find-generic-password -s syncliko-android-release -a release -w) \
   || die "no 'syncliko-android-release' password in the Keychain"
 export SYNCLIKO_KEYSTORE_PASSWORD
-(cd android && ./gradlew -q --no-configuration-cache :core:protocol:test :core:transport:test :app:assembleRelease)
+(cd android && ./gradlew -q --no-configuration-cache :core:protocol:test :core:transport:test \
+  :app:testDebugUnitTest :app:lintRelease :app:assembleRelease)
 unset SYNCLIKO_KEYSTORE_PASSWORD
 APK=android/app/build/outputs/apk/release/app-release.apk
 APKSIGNER=$(ls -d "$HOME"/Library/Android/sdk/build-tools/*/apksigner | sort -V | tail -1)

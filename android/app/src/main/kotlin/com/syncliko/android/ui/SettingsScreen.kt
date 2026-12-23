@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,7 +53,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import android.os.Build
 import androidx.compose.ui.Alignment
@@ -60,6 +63,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -116,13 +122,17 @@ fun SettingsScreen(controller: Controller, onBack: () -> Unit) {
 
 @Composable
 private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    // One control: the whole row toggles, and TalkBack reads the title with the state.
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(16.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -167,7 +177,7 @@ private fun AutoSection(controller: Controller) {
             onDismissRequest = { explain = false },
             title = { Text(stringResource(R.string.a11y_explain_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.a11y_explain_body))
                     if (sideloaded) {
                         StepRow(done = false, text = "1. " + stringResource(R.string.a11y_step_restricted)) {
@@ -191,7 +201,7 @@ private fun AutoSection(controller: Controller) {
 
     Spacer(Modifier.size(12.dp))
     Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { advanced = !advanced }.padding(horizontal = 4.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).heightIn(min = 48.dp).expandable(advanced) { advanced = !advanced }.padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.advanced_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -298,7 +308,8 @@ private fun StateChip(state: ModeState) {
 
 @Composable
 private fun StepRow(done: Boolean, text: String, trailing: @Composable () -> Unit = {}) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    val state = stringResource(if (done) R.string.state_done else R.string.state_todo)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { stateDescription = state }) {
         Icon(
             if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
             null,
@@ -314,6 +325,7 @@ private fun StepRow(done: Boolean, text: String, trailing: @Composable () -> Uni
 @Composable
 private fun SyncSection(controller: Controller) {
     val paused by controller.paused.collectAsStateWithLifecycle()
+    val hideSecrets by controller.hideSecrets.collectAsStateWithLifecycle()
     var sendOnOpen by remember { mutableStateOf(controller.store.sendOnOpen) }
     SectionCard {
         SwitchRow(stringResource(R.string.sync_enabled), stringResource(R.string.sync_enabled_sub), !paused) { controller.setPaused(!it) }
@@ -322,6 +334,8 @@ private fun SyncSection(controller: Controller) {
             sendOnOpen = it
             controller.store.sendOnOpen = it
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        SwitchRow(stringResource(R.string.hide_secrets), stringResource(R.string.hide_secrets_sub), hideSecrets, controller::setHideSecrets)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         NotificationRow(controller)
     }
@@ -373,6 +387,8 @@ private fun AppearanceSection(controller: Controller) {
 private fun ConnectionSection(controller: Controller) {
     val mac by controller.mac.collectAsStateWithLifecycle()
     val state by controller.connection.collectAsStateWithLifecycle()
+    val paused by controller.paused.collectAsStateWithLifecycle()
+    val problem by controller.problem.collectAsStateWithLifecycle()
     var confirm by remember { mutableStateOf(false) }
     val name = mac?.name ?: "Mac"
 
@@ -380,8 +396,13 @@ private fun ConnectionSection(controller: Controller) {
         InfoRow(stringResource(R.string.conn_mac), name)
         InfoRow(
             stringResource(R.string.conn_status),
-            (state as? SyncClient.State.Connected)?.let { "${stringResource(R.string.status_connected)} · ${it.endpoint.host}" }
-                ?: stringResource(R.string.status_offline, name),
+            when (syncStatus(state, paused, problem)) {
+                SyncStatus.CONNECTED -> "${stringResource(R.string.status_connected)} · ${(state as SyncClient.State.Connected).endpoint.host}"
+                SyncStatus.PAUSED -> stringResource(R.string.status_paused)
+                SyncStatus.PAUSED_ON_MAC -> stringResource(R.string.status_paused_on_mac, name)
+                SyncStatus.CONNECTING -> stringResource(R.string.status_connecting)
+                SyncStatus.OFFLINE, SyncStatus.NEEDS_PAIRING -> stringResource(R.string.status_offline, name)
+            },
         )
         InfoRow(stringResource(R.string.conn_addresses), mac?.endpoints?.joinToString("\n") { "${it.host}:${it.port}" } ?: "—", monospace = true)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

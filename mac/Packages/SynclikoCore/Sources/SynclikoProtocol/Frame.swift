@@ -60,15 +60,18 @@ public struct FrameDecoder: Sendable {
     public mutating func append(_ bytes: Data) throws -> [Frame] {
         buffer.append(bytes)
         var frames: [Frame] = []
+        // Consume whole frames by moving an offset and drop them all at once: a read usually holds a piece of one
+        // big chunk or many small frames, and re-copying the rest after each of them adds up.
+        var base = buffer.startIndex
+        defer { if base > buffer.startIndex { buffer = Data(buffer[base...]) } }
         while true {
-            guard buffer.count >= Frame.prefixLength else { break }
-            let base = buffer.startIndex
+            guard buffer.endIndex - base >= Frame.prefixLength else { break }
             let headerLength = Int(buffer.readBigEndianUInt32(at: base + 1))
             let payloadLength = Int(buffer.readBigEndianUInt32(at: base + 5))
             guard headerLength <= Frame.maxHeaderLength else { throw FrameError.headerTooLarge(headerLength) }
             guard payloadLength <= Frame.maxPayloadLength else { throw FrameError.payloadTooLarge(payloadLength) }
             let total = Frame.prefixLength + headerLength + payloadLength
-            guard buffer.count >= total else { break }
+            guard buffer.endIndex - base >= total else { break }
             let headerStart = base + Frame.prefixLength
             let payloadStart = headerStart + headerLength
             let frame = Frame(
@@ -77,7 +80,7 @@ public struct FrameDecoder: Sendable {
                 payload: Data(buffer[payloadStart..<(payloadStart + payloadLength)])
             )
             frames.append(frame)
-            buffer = Data(buffer[(base + total)...])
+            base += total
         }
         return frames
     }

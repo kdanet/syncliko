@@ -23,7 +23,11 @@
     <string name="pair_error_rejected">На Mac нажали «Отклонить».</string>
     <string name="pair_error_certificate">Сертификат Mac не совпадает с QR-кодом. Откройте новый код на Mac и попробуйте снова.</string>
     <string name="pair_error_unreachable">Mac недоступен. Проверьте, что оба устройства в одной сети Wi-Fi или подключены через Tailscale.</string>
+    <string name="pair_error_key">Android сейчас не может прочитать ключ этого телефона. Попробуйте снова через минуту.</string>
     <string name="pair_error_expired">Код устарел или уже использован. Откройте новый код на Mac.</string>
+    <string name="add_mac">Добавить Mac</string>
+    <string name="add_mac_body">Всё, что вы копируете на этом телефоне, будет отправляться и на него.</string>
+    <string name="pair_again_title">Свяжите телефон с %1$s заново</string>
     <string name="action_back">Назад</string>
     <string name="action_cancel">Отмена</string>
     <string name="action_allow">Разрешить</string>
@@ -47,7 +51,27 @@
     <string name="problem_identity_body">Сертификат Mac изменился, например после переустановки. Свяжите устройства заново.</string>
     <string name="problem_key_title">Ключ этого телефона перестал работать</string>
     <string name="problem_key_body">Android больше не может его прочитать, например после обновления системы. Свяжите устройства заново, и будет создан новый ключ.</string>
+    <string name="problem_key_body_many">Android больше не может его прочитать, например после обновления системы. Свяжите телефон заново с одним из Mac, чтобы создать новый ключ, а затем с остальными.</string>
+    <string name="problem_newkey_body">У телефона новый ключ, поэтому каждый Mac нужно связать с ним ещё раз.</string>
     <string name="action_pair_again">Связать заново</string>
+
+    <!-- Several Macs -->
+    <plurals name="macs">
+        <item quantity="one">%1$d Mac</item>
+        <item quantity="few">%1$d Mac</item>
+        <item quantity="many">%1$d Mac</item>
+        <item quantity="other">%1$d Mac</item>
+    </plurals>
+    <string name="mac_via_wifi">По Wi-Fi</string>
+    <string name="mac_via_tailscale">Через Tailscale</string>
+    <string name="mac_paused">Там включена пауза</string>
+    <string name="mac_away">Нет рядом</string>
+    <string name="mac_needs_pairing">Нужно связать заново</string>
+    <string name="mac_off">Синхронизация выключена</string>
+    <string name="status_none_nearby">Рядом нет ни одного Mac</string>
+    <string name="status_offline_hint_many">Они включены и в той же сети Wi-Fi или Tailscale?</string>
+    <string name="status_all_off">Синхронизация выключена для всех Mac</string>
+    <string name="status_off">Синхронизация с %1$s выключена</string>
 
     <!-- Home: automatic sending -->
     <string name="auto_title">Автоотправка</string>
@@ -63,7 +87,7 @@
     <string name="how_select">Выделите текст → «На Mac»</string>
     <string name="how_select_sub">В меню над выделенным текстом</string>
     <string name="how_share">Поделиться → Syncliko</string>
-    <string name="how_share_sub">Ссылки и картинки из любого приложения</string>
+    <string name="how_share_sub">Ссылки, картинки и файлы из любого приложения</string>
     <string name="how_tile">Плитка в шторке</string>
     <string name="how_tile_sub">Одно касание — и скопированное на Mac</string>
     <string name="how_add_tile">Добавить</string>
@@ -86,6 +110,8 @@
     <string name="history_clear">Очистить</string>
     <string name="history_from_mac">С Mac</string>
     <string name="history_to_mac">На Mac</string>
+    <string name="history_from">С %1$s</string>
+    <string name="history_to">На %1$s</string>
     <string name="history_image">Изображение · %1$s</string>
     <string name="history_copied">Скопировано в буфер</string>
     <string name="history_delete">Удалить</string>
@@ -93,7 +119,18 @@
 
     <!-- Send results -->
     <string name="send_sent">Отправлено на %1$s</string>
-    <string name="send_queued">%1$s не в сети. Отправим, если подключится в течение 2 минут</string>
+    <plurals name="send_sent_some">
+        <item quantity="one">Отправлено на %1$s. Ещё на %2$s отправим, если подключится в течение 2 минут</item>
+        <item quantity="few">Отправлено на %1$s. Ещё на %2$s отправим, если подключатся в течение 2 минут</item>
+        <item quantity="many">Отправлено на %1$s. Ещё на %2$s отправим, если подключатся в течение 2 минут</item>
+        <item quantity="other">Отправлено на %1$s. Ещё на %2$s отправим, если подключатся в течение 2 минут</item>
+    </plurals>
+    <plurals name="send_queued">
+        <item quantity="one">%1$s не в сети. Отправим, если подключится в течение 2 минут</item>
+        <item quantity="few">%1$s не в сети. Отправим, если подключатся в течение 2 минут</item>
+        <item quantity="many">%1$s не в сети. Отправим, если подключатся в течение 2 минут</item>
+        <item quantity="other">%1$s не в сети. Отправим, если подключатся в течение 2 минут</item>
+    </plurals>
     <string name="send_nothing">Буфер обмена пуст</string>
     <string name="send_duplicate">Уже на %1$s</string>
     <string name="send_paused">Синхронизация на паузе</string>
@@ -130,19 +167,20 @@
     <string name="sec_appearance">Оформление</string>
     <string name="dynamic_color">Цвета обоев</string>
     <string name="dynamic_color_sub">Material You вместо фирменной палитры Syncliko</string>
-    <string name="sec_connection">Подключение</string>
-    <string name="conn_mac">Mac</string>
+    <string name="sec_macs">Компьютеры Mac</string>
     <string name="conn_addresses">Адреса</string>
     <string name="conn_phone">Этот телефон</string>
+    <string name="conn_name">Имя</string>
     <string name="conn_fingerprint">Отпечаток</string>
     <string name="conn_reconnect">Переподключиться</string>
     <string name="unpair">Отвязать %1$s</string>
     <string name="unpair_title">Отвязать %1$s?</string>
     <string name="unpair_body">Синхронизация остановится, пока вы не отсканируете новый код. Удалите этот телефон и в настройках Syncliko на Mac.</string>
+    <string name="unpair_body_one">Копии больше не будут передаваться между этим телефоном и %1$s. Удалите этот телефон и там, в настройках Syncliko.</string>
     <string name="action_unpair">Отвязать</string>
     <string name="sec_about">О приложении</string>
     <string name="about_version">Версия %1$s</string>
-    <string name="about_privacy">Данные передаются только между вашими устройствами и шифруются TLS 1.3. Без серверов и аккаунтов.</string>
+    <string name="about_privacy">Копии и файлы передаются только между вашими устройствами и шифруются TLS 1.3. Без серверов и аккаунтов.</string>
 
     <!-- Notification / tile -->
     <string name="notif_channel">Синхронизация буфера</string>
@@ -157,14 +195,17 @@
     <string name="notif_problem">Свяжите устройства заново в Syncliko</string>
     <string name="tile_not_paired">Нет связи с Mac</string>
     <string name="tile_offline">Не в сети</string>
+    <string name="tile_off">Выключено</string>
     <string name="action_pause">Пауза</string>
     <string name="action_pair">Связать</string>
     <string name="action_finish_setup">Завершить настройку</string>
     <string name="pair_try_again">Попробовать снова</string>
     <string name="notif_pro_pending">Откройте Syncliko, чтобы возобновить автоотправку</string>
-    <string name="send_too_large">Слишком большой файл (максимум 20 МБ)</string>
+    <string name="send_too_large">Не помещается в буфер обмена (максимум 20 МБ). Отправьте как файл</string>
     <string name="invite_title">Связать с %1$s?</string>
     <string name="invite_body">Открыта ссылка для связи. Продолжайте, только если вы сами только что открыли код на своём Mac.</string>
+    <string name="invite_title_again">Связать с %1$s заново?</string>
+    <string name="invite_also">Всё, что вы копируете на этом телефоне, будет отправляться и на %1$s.</string>
     <string name="invite_replace">Это заменит %1$s.</string>
     <string name="invite_fingerprint">Отпечаток Mac: %1$s</string>
     <string name="status_offline_hint">Mac включён и в той же сети Wi-Fi или Tailscale?</string>
@@ -179,7 +220,6 @@
     <string name="a11y_step_enable">Спецвозможности → Установленные приложения → «Syncliko: автоотправка» → Вкл.</string>
     <string name="a11y_stalled">Android остановил службу. Выключите и снова включите её в настройках спецвозможностей.</string>
     <string name="toast_note">При каждой отправке Android показывает «Syncliko вставил данные из буфера обмена». Так и должно быть.</string>
-    <string name="conn_status">Статус</string>
     <string name="history_more">Ещё</string>
     <string name="notif_setting">Уведомление о состоянии</string>
     <string name="notif_setting_sub">Android требует его для работы в фоне, но его можно скрыть. Синхронизация продолжит работать, а Syncliko останется только в «Активных приложениях» в быстрых настройках.</string>
@@ -192,12 +232,13 @@
     <string name="pair_error_not_confirmed">На Mac никто не подтвердил связь вовремя. Откройте новый код и попробуйте снова.</string>
     <string name="pair_error_lost">Связь с Mac прервалась. Попробуйте снова.</string>
     <!-- What happened to a copy -->
-    <string name="send_unsupported">Отправить можно только текст и изображения</string>
+    <string name="send_unsupported">Из буфера можно отправить только текст и изображения</string>
+    <string name="share_nothing">Syncliko не может это отправить</string>
     <string name="send_not_paired">Сначала свяжите Syncliko с Mac</string>
+    <string name="send_all_off">Синхронизация выключена для всех Mac. Включите её в Syncliko</string>
     <string name="send_paused_on_mac">Не отправлено: на %1$s синхронизация на паузе</string>
     <string name="status_paused_on_mac">Пауза на %1$s</string>
     <string name="status_paused_on_mac_body">Включите синхронизацию в Syncliko на Mac</string>
-    <string name="status_pair_again_hint">Свяжите устройства заново, чтобы подключиться</string>
     <!-- Recent -->
     <string name="history_pinned">Закреплено</string>
     <string name="history_pin">Закрепить</string>
@@ -226,6 +267,67 @@
     <string name="setup_notifications_sub_hosted">Чтобы Syncliko сообщил, если нужно заново связать Mac</string>
     <string name="action_dismiss">Не сейчас</string>
     <string name="history_waiting">Ждёт Mac</string>
+    <string name="history_waiting_many">Ждёт, когда Mac подключится</string>
     <string name="history_open_failed">Нет приложения, которое откроет эту ссылку</string>
     <string name="pair_error_already_known">Этот телефон ещё есть в списке на Mac. Удалите его там (Настройки → Устройства) или обновите Syncliko на Mac и попробуйте снова.</string>
+    <!-- Files -->
+    <string name="files_title">Файлы</string>
+    <string name="files_channel_desc">Файлы, которые передаются, уже получены или не отправились</string>
+    <string name="action_send_files">Отправить файлы</string>
+    <string name="action_cancel_all">Отменить все</string>
+    <string name="files_which_mac">На какой Mac отправить?</string>
+    <string name="files_update_there">Сначала обновите там Syncliko</string>
+    <plurals name="files_preparing">
+        <item quantity="one">Подготовка %1$d файла…</item>
+        <item quantity="few">Подготовка %1$d файлов…</item>
+        <item quantity="many">Подготовка %1$d файлов…</item>
+        <item quantity="other">Подготовка %1$d файла…</item>
+    </plurals>
+    <string name="files_sending">Отправляем на %1$s · Загрузки</string>
+    <plurals name="files_waiting">
+        <item quantity="one">Ждём %1$s. Отправим, как только появится связь</item>
+        <item quantity="few">Ждём %1$s. Отправим, как только появится связь</item>
+        <item quantity="many">Ждём %1$s. Отправим, как только появится связь</item>
+        <item quantity="other">Ждём %1$s. Отправим, как только появится связь</item>
+    </plurals>
+    <string name="files_paused_here">Синхронизация на паузе. Отправим на %1$s, когда вы её продолжите</string>
+    <string name="files_paused_there">На %1$s синхронизация на паузе. Отправим, когда её там продолжат</string>
+    <plurals name="files_unreadable">
+        <item quantity="one">Не удалось прочитать %1$d файл</item>
+        <item quantity="few">Не удалось прочитать %1$d файла</item>
+        <item quantity="many">Не удалось прочитать %1$d файлов</item>
+        <item quantity="other">Не удалось прочитать %1$d файла</item>
+    </plurals>
+    <string name="files_no_space_here">На телефоне не хватает места</string>
+    <string name="files_update_mac">Чтобы отправлять файлы на %1$s, обновите там Syncliko</string>
+    <string name="files_pair_first">Сначала свяжите телефон с %1$s заново</string>
+    <string name="files_allow_notifications">Узнавайте о новых файлах</string>
+    <string name="files_allow_notifications_sub">Уведомления Syncliko выключены</string>
+    <string name="file_waiting">Ждёт %1$s</string>
+    <string name="file_waiting_turn">Ждёт своей очереди</string>
+    <string name="file_waiting_resume">Ждёт, когда вы продолжите синхронизацию</string>
+    <string name="file_progress">%1$s из %2$s</string>
+    <string name="file_cancel">Отменить %1$s</string>
+    <string name="file_cancelled">Отменено на %1$s</string>
+    <string name="file_no_space_there">На %1$s не хватает места</string>
+    <string name="file_changed">Файл изменился во время отправки</string>
+    <string name="file_unreadable">Не удалось прочитать файл</string>
+    <string name="file_failed_sending">Что-то пошло не так. Отправьте ещё раз</string>
+    <string name="file_failed_receiving">Что-то пошло не так. Отправьте с Mac ещё раз</string>
+    <string name="file_interrupted">Прервано: приложение закрылось</string>
+    <string name="file_share">Поделиться</string>
+    <string name="file_remove">Убрать из списка</string>
+    <string name="file_gone">Файл перемещён или удалён</string>
+    <string name="file_no_app">Нет приложения, которое откроет этот файл</string>
+    <string name="notif_file_received">С %1$s · Загрузки/Syncliko</string>
+    <string name="notif_file_not_sent">Не удалось отправить %1$s</string>
+    <string name="notif_file_not_received">Не удалось получить %1$s</string>
+    <string name="notif_file_sending">Отправка %1$s на %2$s</string>
+    <string name="notif_file_receiving">Получение %1$s с %2$s</string>
+    <plurals name="notif_files_more">
+        <item quantity="one">ещё %1$d</item>
+        <item quantity="few">ещё %1$d</item>
+        <item quantity="many">ещё %1$d</item>
+        <item quantity="other">ещё %1$d</item>
+    </plurals>
 </resources>

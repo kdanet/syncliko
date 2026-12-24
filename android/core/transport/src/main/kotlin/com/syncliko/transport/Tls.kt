@@ -2,8 +2,10 @@ package com.syncliko.transport
 
 import com.syncliko.protocol.SynclikoProtocol
 import com.syncliko.protocol.sha256
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
 import java.security.KeyStore
 import java.security.Principal
 import java.security.PrivateKey
@@ -23,7 +25,14 @@ interface DeviceIdentity {
     val fingerprint: ByteArray get() = certificate.encoded.sha256()
 }
 
-class PinMismatchException(message: String) : CertificateException(message)
+/** The peer isn't who we expected. [fingerprint] is what it presented: it may be another Mac this phone is paired with. */
+class PinMismatchException(val fingerprint: ByteArray) : CertificateException("peer certificate is not pinned")
+
+/**
+ * The right peer hung up in the middle of the handshake: it doesn't take our certificate. Usually its alert says so, but
+ * that gets lost when the connection is closed before we've read it.
+ */
+internal class RefusedException(cause: Exception) : IOException(cause.message, cause)
 
 /** Mutual TLS 1.3 with SHA-256 certificate pinning (PROTOCOL.md §1). */
 object Tls {
@@ -43,7 +52,8 @@ object Tls {
         val trustManager = object : X509ExtendedTrustManager() {
             private fun check(chain: Array<out X509Certificate>?) {
                 val leaf = chain?.firstOrNull() ?: throw CertificateException("no peer certificate")
-                if (!acceptPeer(leaf.encoded.sha256())) throw PinMismatchException("peer certificate is not pinned")
+                val fingerprint = leaf.encoded.sha256()
+                if (!acceptPeer(fingerprint)) throw PinMismatchException(fingerprint)
             }
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = check(chain)
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = check(chain)
@@ -66,12 +76,13 @@ object Tls {
         handshakeTimeoutMs: Int = 8_000,
     ): SSLSocket {
         val tcp = Socket()
+        var isRightPeer = false
         try {
             tcp.tcpNoDelay = true
             tcp.keepAlive = true
             tcp.connect(InetSocketAddress(host, port), connectTimeoutMs)
             tcp.soTimeout = handshakeTimeoutMs
-            val ssl = context(identity) { it.contentEquals(serverFingerprint) }
+            val ssl = context(identity) { it.contentEquals(serverFingerprint).also { ok -> isRightPeer = ok } }
                 .socketFactory.createSocket(tcp, host, port, true) as SSLSocket
             ssl.enabledProtocols = arrayOf("TLSv1.3")
             ssl.sslParameters = ssl.sslParameters.apply { applicationProtocols = arrayOf(SynclikoProtocol.ALPN) }
@@ -80,7 +91,7 @@ object Tls {
             return ssl
         } catch (e: Exception) {
             runCatching { tcp.close() }
-            throw e
+            throw if (isRightPeer && generateSequence<Throwable>(e) { it.cause }.any { it is SocketException }) RefusedException(e) else e
         }
     }
 

@@ -24,8 +24,7 @@ struct SynclikoApp: App {
             _model = State(initialValue: preview)
             WindowPresenter.shared.attach(preview)
             DispatchQueue.main.async {
-                WindowPresenter.shared.showSettings()
-                WindowPresenter.shared.selectSettingsTab(UserDefaults.standard.integer(forKey: "SynclikoSettingsTab"))
+                WindowPresenter.shared.showSettings(.init(rawValue: UserDefaults.standard.integer(forKey: "SynclikoSettingsTab")))
             }
             return
         }
@@ -34,7 +33,11 @@ struct SynclikoApp: App {
         _model = State(initialValue: model)
         // Set up here rather than from the menu bar item, which may be hidden.
         WindowPresenter.shared.attach(model)
-        DispatchQueue.main.async { model.showWelcomeIfNeeded() }
+        FileSender.shared.attach(model)
+        DispatchQueue.main.async {
+            model.quickPaste.start(model)
+            model.showWelcomeIfNeeded()
+        }
     }
 
     var body: some Scene {
@@ -53,6 +56,10 @@ struct SynclikoApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { WindowPresenter.shared.showSettings() }.keyboardShortcut(",")
             }
+            CommandGroup(replacing: .appTermination) {
+                // While the quick-paste panel is open it gets the keys, but the user means the app behind it.
+                Button("Quit Syncliko") { if !model.quickPaste.close() { NSApp.terminate(nil) } }.keyboardShortcut("q")
+            }
         }
     }
 }
@@ -64,8 +71,9 @@ private final class UtilityWindow: NSWindow {
 
 /// With the menu bar icon hidden there is no other way in, so opening Syncliko again shows Settings,
 /// as does launching it by hand. A launch at login stays quiet.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    static let showInMenuBarKey = "showInMenuBar"
+    nonisolated static let showInMenuBarKey = "showInMenuBar"
     private var launchedAtLogin = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -73,22 +81,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let event = NSAppleEventManager.shared().currentAppleEvent
         launchedAtLogin = event?.eventID == AEEventID(kAEOpenApplication)
             && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+        Notifier.shared.start()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
         if Snapshot.directory != nil { return }
         #endif
-        let shown = UserDefaults.standard.object(forKey: Self.showInMenuBarKey) as? Bool ?? true
-        if !shown, !launchedAtLogin {
-            MainActor.assumeIsolated { WindowPresenter.shared.showSettings() }
+        // A Debug build has a port of its own, or a click in Finder could end up in the wrong Syncliko.
+        if let services = Bundle.main.object(forInfoDictionaryKey: "NSServices") as? [[String: Any]], let port = services.first?["NSPortName"] as? String {
+            NSRegisterServicesProvider(FileSender.shared, port)
         }
+        FileDrop.shared.start()
+        let shown = UserDefaults.standard.object(forKey: Self.showInMenuBarKey) as? Bool ?? true
+        if !shown, !launchedAtLogin { openedByHand() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainActor.assumeIsolated { WindowPresenter.shared.showSettings() }
+        openedByHand()
         return false
     }
+
+    // MARK: Opened by the user or by macOS
+
+    private static var calledAt = Date.distantPast
+
+    /// A click on a notification or on the service in Finder: to macOS that is opening the app, too, but the user didn't ask for Settings.
+    static func calledFromOutside() { calledAt = Date() }
+
+    /// Shows Settings, unless it turns out in the next moment that something else was meant.
+    private func openedByHand() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            MainActor.assumeIsolated {
+                if Self.showsSettings(calledAt: Self.calledAt, now: Date()) { WindowPresenter.shared.showSettings() }
+            }
+        }
+    }
+
+    static func showsSettings(calledAt: Date, now: Date) -> Bool { now.timeIntervalSince(calledAt) > 3 }
 }
 
 /// Hosts the pairing and Settings windows. A menu-bar app has no main window, so pairing requests, the
@@ -101,8 +131,11 @@ final class WindowPresenter {
     private var settingsWindow: NSWindow?
     private weak var model: AppModel?
 
-    /// Settings in the standard Mac form: General, Recent, Devices and About as toolbar tabs.
-    func showSettings() {
+    enum SettingsTab: Int { case general, recent, devices, about }
+
+    /// Settings in the standard Mac form: General, Recent, Devices and About as toolbar tabs. Opens the given one, or the one
+    /// that was open last.
+    func showSettings(_ tab: SettingsTab? = nil) {
         guard let model else { return }
         if settingsWindow == nil {
             let tabs = NSTabViewController()
@@ -127,15 +160,10 @@ final class WindowPresenter {
             window.center()
             settingsWindow = window
         }
+        if let tab { (settingsWindow?.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = tab.rawValue }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
-
-    #if DEBUG
-    func selectSettingsTab(_ index: Int) {
-        (settingsWindow?.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
-    }
-    #endif
 
     func attach(_ model: AppModel) {
         guard self.model == nil else { return }

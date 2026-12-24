@@ -17,6 +17,14 @@ enum AppEnvironment {
     /// In such a test the app doesn't announce itself on the network either.
     static var isUnderTest: Bool { testPasteboard != nil }
 
+    /// Where received files go. End-to-end tests name a folder of their own (`-SynclikoReceiveFolder /tmp/received`).
+    static var downloads: URL {
+        #if DEBUG
+        if let path = UserDefaults.standard.string(forKey: "SynclikoReceiveFolder") { return URL(fileURLWithPath: path, isDirectory: true) }
+        #endif
+        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    }
+
     private static var testPasteboard: NSPasteboard? {
         #if DEBUG
         if let name = UserDefaults.standard.string(forKey: "SynclikoPasteboard") { return NSPasteboard(name: .init(name)) }

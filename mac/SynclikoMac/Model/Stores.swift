@@ -5,7 +5,7 @@ import SystemConfiguration
 
 /// Syncliko's folder in Application Support. History holds whatever was copied, passwords included, so only
 /// this user may look inside.
-private enum PrivateFolder {
+enum PrivateFolder {
     static func make(_ path: String) -> URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(path, isDirectory: true)
@@ -39,14 +39,32 @@ struct DeviceStore {
     }
 }
 
+/// The files in the list, persisted as JSON in Application Support.
+struct FileStore {
+    private let url: URL
+
+    init(url: URL = PrivateFolder.make(AppEnvironment.folder).appendingPathComponent("files.json")) { self.url = url }
+
+    func load() -> [FileItem] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([FileItem].self, from: data)) ?? []
+    }
+
+    func save(_ items: [FileItem]) { try? JSONEncoder().encode(items).write(to: url, options: .atomic) }
+}
+
 enum LocalDevice {
+    private static let key = "deviceId"
+
     static var id: String {
-        let key = "deviceId"
         if let existing = UserDefaults.standard.string(forKey: key) { return existing }
         let new = "mac-" + UUID().uuidString.lowercased()
         UserDefaults.standard.set(new, forKey: key)
         return new
     }
+
+    /// The next `id` is a new one.
+    static func forgetId() { UserDefaults.standard.removeObject(forKey: key) }
 
     /// The user-visible computer name ("Danil's MacBook Pro"). Fast, unlike `Host.current()`.
     static var name: String {

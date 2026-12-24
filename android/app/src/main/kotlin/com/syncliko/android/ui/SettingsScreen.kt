@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,10 +21,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Accessibility
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -76,6 +79,9 @@ import com.syncliko.android.BuildConfig
 import com.syncliko.android.R
 import com.syncliko.android.capture.CaptureEngine
 import com.syncliko.android.sync.Controller
+import com.syncliko.android.sync.MacState
+import com.syncliko.android.sync.MacStatus
+import com.syncliko.android.sync.status
 import com.syncliko.transport.SyncClient
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,6 +89,9 @@ import com.syncliko.transport.SyncClient
 fun SettingsScreen(controller: Controller, onBack: () -> Unit) {
     val width = rememberWidthClass()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val macs by controller.macs.collectAsStateWithLifecycle()
+    val paused by controller.paused.collectAsStateWithLifecycle()
+    val phoneKeyBroken by controller.phoneKeyBroken.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { controller.capture.refresh() }
 
     Scaffold(
@@ -111,8 +120,20 @@ fun SettingsScreen(controller: Controller, onBack: () -> Unit) {
                 item { SyncSection(controller) }
                 item { SectionHeader(stringResource(R.string.sec_appearance)) }
                 item { AppearanceSection(controller) }
-                item { SectionHeader(stringResource(R.string.sec_connection)) }
-                item { ConnectionSection(controller) }
+                item { SectionHeader(stringResource(R.string.sec_macs)) }
+                items(macs, key = { it.id }) { MacCard(controller, it, several = macs.size > 1, paused, phoneKeyBroken, Modifier.animateItem()) }
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FilledTonalButton(onClick = { controller.startAdding() }) {
+                            Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.add_mac))
+                        }
+                        OutlinedButton(onClick = controller::reconnectNow) { Text(stringResource(R.string.conn_reconnect)) }
+                    }
+                }
+                item { SectionHeader(stringResource(R.string.conn_phone)) }
+                item { PhoneSection(controller) }
                 item { SectionHeader(stringResource(R.string.sec_about)) }
                 item { AboutSection() }
             }
@@ -384,50 +405,74 @@ private fun AppearanceSection(controller: Controller) {
 }
 
 @Composable
-private fun ConnectionSection(controller: Controller) {
-    val mac by controller.mac.collectAsStateWithLifecycle()
-    val state by controller.connection.collectAsStateWithLifecycle()
-    val paused by controller.paused.collectAsStateWithLifecycle()
-    val problem by controller.problem.collectAsStateWithLifecycle()
+private fun MacCard(controller: Controller, state: MacState, several: Boolean, paused: Boolean, phoneKeyBroken: Boolean, modifier: Modifier) {
     var confirm by remember { mutableStateOf(false) }
-    val name = mac?.name ?: "Mac"
+    var showAddresses by rememberSaveable { mutableStateOf(false) }
+    val macStatus = if (phoneKeyBroken && state.mac.enabled) MacStatus.NEEDS_PAIRING else state.status
+    val status = when (macStatus) {
+        MacStatus.OFF -> stringResource(R.string.mac_off)
+        MacStatus.CONNECTED -> "${stringResource(R.string.status_connected)} · ${(state.connection as SyncClient.State.Connected).endpoint.host}"
+        MacStatus.PAUSED_THERE -> stringResource(R.string.mac_paused)
+        MacStatus.CONNECTING -> stringResource(R.string.status_connecting)
+        MacStatus.AWAY -> stringResource(R.string.mac_away)
+        MacStatus.NEEDS_PAIRING -> stringResource(R.string.mac_needs_pairing)
+    }.let { if (paused && state.mac.enabled) stringResource(R.string.status_paused) else it }
 
-    SectionCard {
-        InfoRow(stringResource(R.string.conn_mac), name)
-        InfoRow(
-            stringResource(R.string.conn_status),
-            when (syncStatus(state, paused, problem)) {
-                SyncStatus.CONNECTED -> "${stringResource(R.string.status_connected)} · ${(state as SyncClient.State.Connected).endpoint.host}"
-                SyncStatus.PAUSED -> stringResource(R.string.status_paused)
-                SyncStatus.PAUSED_ON_MAC -> stringResource(R.string.status_paused_on_mac, name)
-                SyncStatus.CONNECTING -> stringResource(R.string.status_connecting)
-                SyncStatus.OFFLINE, SyncStatus.NEEDS_PAIRING -> stringResource(R.string.status_offline, name)
-            },
-        )
-        InfoRow(stringResource(R.string.conn_addresses), mac?.endpoints?.joinToString("\n") { "${it.host}:${it.port}" } ?: "—", monospace = true)
+    SectionCard(modifier) {
+        // The only Mac needs no switch: pausing does the same. It gets one if it was off when the others were removed.
+        if (several || !state.mac.enabled) {
+            SwitchRow(state.label, status, state.mac.enabled) { controller.setEnabled(state.id, it) }
+        } else {
+            Column {
+                Text(state.label, style = MaterialTheme.typography.bodyLarge)
+                Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (macStatus == MacStatus.NEEDS_PAIRING) {
+            Button(onClick = { controller.startAdding(replacing = state) }) { Text(stringResource(R.string.action_pair_again)) }
+        }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        InfoRow(stringResource(R.string.conn_phone), controller.store.deviceName)
-        InfoRow(stringResource(R.string.conn_fingerprint), controller.phoneFingerprint, monospace = true)
-        OutlinedButton(onClick = controller::reconnectNow) { Text(stringResource(R.string.conn_reconnect)) }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Row(
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).heightIn(min = 48.dp)
+                .expandable(showAddresses) { showAddresses = !showAddresses },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.conn_addresses), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Icon(if (showAddresses) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (showAddresses) {
+            Text(
+                state.mac.target.endpoints.joinToString("\n") { "${it.host}:${it.port}" }.ifEmpty { "—" },
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
         TextButton(
             onClick = { confirm = true },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        ) { Text(stringResource(R.string.unpair, name), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+        ) { Text(stringResource(R.string.unpair, state.label), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
     }
 
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text(stringResource(R.string.unpair_title, name)) },
-            text = { Text(stringResource(R.string.unpair_body)) },
+            title = { Text(stringResource(R.string.unpair_title, state.label)) },
+            text = { Text(if (several) stringResource(R.string.unpair_body_one, state.label) else stringResource(R.string.unpair_body)) },
             confirmButton = {
-                TextButton(onClick = { confirm = false; controller.unpair() }) {
+                TextButton(onClick = { confirm = false; controller.unpair(state.id) }) {
                     Text(stringResource(R.string.action_unpair), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
+    }
+}
+
+@Composable
+private fun PhoneSection(controller: Controller) {
+    SectionCard {
+        InfoRow(stringResource(R.string.conn_name), controller.store.deviceName)
+        InfoRow(stringResource(R.string.conn_fingerprint), controller.phoneFingerprint, monospace = true)
     }
 }
 

@@ -48,12 +48,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withStarted
 import com.syncliko.android.R
 import com.syncliko.android.SynclikoApp
 import com.syncliko.android.core.LocalNetwork
 import com.syncliko.android.sync.Controller
 import com.syncliko.android.sync.PairingState
+import com.syncliko.android.sync.SendReport
 import com.syncliko.android.sync.SendResult
 import com.syncliko.android.sync.Watchdog
 import com.syncliko.protocol.toHex
@@ -61,7 +64,7 @@ import kotlinx.coroutines.launch
 
 /** In-app feedback: a snackbar plus haptics (system toasts are for the invisible activities only). */
 fun interface Feedback {
-    fun show(result: SendResult)
+    fun show(report: SendReport)
 }
 
 /** Snackbars; [onAction] runs if the user taps the button. */
@@ -93,35 +96,39 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Root(controller: Controller) {
-        val mac by controller.mac.collectAsStateWithLifecycle()
+        val macs by controller.macs.collectAsStateWithLifecycle()
         val pairing by controller.pairing.collectAsStateWithLifecycle()
+        val adding by controller.adding.collectAsStateWithLifecycle()
         var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-        // Pairing takes the whole screen, also when it replaces a paired Mac: its code has to be compared.
-        val target = if (mac == null || pairing != PairingState.Idle) null else screen
+        // Pairing takes the whole screen, also for one more Mac: its code has to be compared.
+        val target = if (macs.isEmpty() || adding != null || pairing != PairingState.Idle) null else screen
         BackHandler(enabled = target == Screen.SETTINGS) { screen = Screen.HOME }
         // Unpairing happens in Settings; a new Mac starts at home.
-        LaunchedEffect(mac == null) { if (mac == null) screen = Screen.HOME }
+        LaunchedEffect(macs.isEmpty()) { if (macs.isEmpty()) screen = Screen.HOME }
 
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
         val view = LocalView.current
-        val macName = mac?.name ?: "Mac"
-        val messenger = remember(scope, snackbar) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val messenger = remember(scope, snackbar, lifecycle) {
             Messenger { text, action, onAction ->
                 snackbar.currentSnackbarData?.dismiss()
                 scope.launch {
+                    // Files are still opened after the user has left, and a message would be over before they are back.
+                    lifecycle.withStarted {}
                     val duration = if (action == null) SnackbarDuration.Short else SnackbarDuration.Long
                     if (snackbar.showSnackbar(text, action, duration = duration) == SnackbarResult.ActionPerformed) onAction()
                 }
             }
         }
-        val feedback = Feedback { result ->
-            if (result == SendResult.SENT) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-            messenger.show(sendResultText(context, result, macName))
+        val feedback = Feedback { report ->
+            if (report.result == SendResult.SENT) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            messenger.show(sendResultText(context, report))
         }
 
         CompositionLocalProvider(LocalFeedback provides feedback, LocalMessenger provides messenger) {
+            val sendFiles = rememberFilePicker(controller)
             // Edge to edge, the keyboard doesn't resize the window: keep the search results and snackbars above it.
             Box(Modifier.fillMaxSize().imePadding()) {
                 AnimatedContent(
@@ -139,7 +146,7 @@ class MainActivity : ComponentActivity() {
                 ) { shown ->
                     when (shown) {
                         null -> OnboardingScreen(controller)
-                        Screen.HOME -> HomeScreen(controller, onOpenSettings = { screen = Screen.SETTINGS })
+                        Screen.HOME -> HomeScreen(controller, sendFiles, onOpenSettings = { screen = Screen.SETTINGS })
                         Screen.SETTINGS -> SettingsScreen(controller, onBack = { screen = Screen.HOME })
                     }
                 }
@@ -153,14 +160,19 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun InviteDialog(controller: Controller) {
         val invite by controller.pendingInvite.collectAsStateWithLifecycle()
-        val current by controller.mac.collectAsStateWithLifecycle()
+        val macs by controller.macs.collectAsStateWithLifecycle()
         val context = LocalContext.current
         // Android 17 blocks the local network without this permission. Ask first; Tailscale works without it.
         val localNetworkRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { controller.confirmInvite() }
         val pending = invite ?: return
+        val known = macs.firstOrNull { it.id == pending.deviceId }
+        val replaced = controller.replacedBy(pending)
         AlertDialog(
             onDismissRequest = controller::dismissInvite,
-            title = { Text(stringResource(R.string.invite_title, pending.deviceName)) },
+            title = {
+                val name = known?.label ?: pending.deviceName
+                Text(stringResource(if (known != null) R.string.invite_title_again else R.string.invite_title, name))
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(stringResource(R.string.invite_body))
@@ -169,12 +181,14 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 12.dp),
                     )
-                    current?.let {
+                    if (replaced != null) {
                         Text(
-                            stringResource(R.string.invite_replace, it.name),
+                            stringResource(R.string.invite_replace, replaced.label),
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(top = 8.dp),
                         )
+                    } else if (known == null && macs.isNotEmpty()) {
+                        Text(stringResource(R.string.invite_also, pending.deviceName), modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             },
@@ -199,7 +213,7 @@ class MainActivity : ComponentActivity() {
         controller.reconnectNow()
         controller.onUserPresent()
         controller.capture.onAppForeground()
-        if (controller.mac.value != null) Watchdog.schedule(this)
+        if (controller.active.isNotEmpty()) Watchdog.schedule(this)
     }
 
     /** Set when the app is opened; closing a menu or a dialog gives focus too, and isn't opening. */
@@ -210,7 +224,7 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || !sendWhenFocused) return
         sendWhenFocused = false
-        if (controller.mac.value != null && controller.store.sendOnOpen && !controller.paused.value) {
+        if (controller.active.isNotEmpty() && controller.store.sendOnOpen && !controller.paused.value) {
             controller.sendCurrentClipboard(force = false)
         }
     }

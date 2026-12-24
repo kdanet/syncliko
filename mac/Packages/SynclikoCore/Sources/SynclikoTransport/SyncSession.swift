@@ -15,6 +15,8 @@ public final class SyncSession: @unchecked Sendable {
         case ack(String)
         case requestLatest
         case endpoints([Endpoint])
+        /// One of the file messages (PROTOCOL.md §7), for the `FileTransfers` of this peer.
+        case file(Message)
         case remoteError(ProtocolErrorMessage)
         case closed(String?)
     }
@@ -26,7 +28,9 @@ public final class SyncSession: @unchecked Sendable {
     private var decoder = FrameDecoder()
     private var assembler = ClipAssembler()
     private var pingTimer: DispatchSourceTimer?
-    private var lastReceived = Date()
+    private(set) var lastReceived = Date()
+    /// When the system last took a chunk of a clip or a file off our hands. On a dead connection it soon stops doing that.
+    private(set) var lastSent = Date()
     private var closed = false
     private var ready = false
     /// Clip frames are dropped until the owner authorizes this session (after hello / pinned server).
@@ -84,21 +88,44 @@ public final class SyncSession: @unchecked Sendable {
         }
     }
 
+    /// Sends a piece of a file, or its end, once no clip and no earlier piece is waiting. Must be called on `queue`.
+    func sendFileData(_ message: Message) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !closed else { return }
+        fileData.append(message)
+        sendChunks()
+    }
+
+    /// Withdraws what `sendFileData` hasn't sent yet: the file was cancelled. Must be called on `queue`.
+    func dropFileData() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        fileData = []
+    }
+
     /// The clip being sent in chunks, and the next chunk.
     private var outgoing: (clip: Clip, next: Int)?
+    /// Of the one file being sent; never more than `SynclikoProtocol.fileWindow`.
+    private var fileData: [Message] = []
     private var chunksInFlight = 0
     /// Enough to keep the link busy (1 MB) without handing a whole clip to the network stack, where it could
     /// no longer be withdrawn and would hold up pongs and acks.
     private static let maxChunksInFlight = 4
 
+    private func nextChunk() -> Message? {
+        guard let (clip, next) = outgoing else { return fileData.isEmpty ? nil : fileData.removeFirst() }
+        outgoing = next + 1 < clip.messageCount() ? (clip, next + 1) : nil
+        return clip.message(at: next)
+    }
+
     private func sendChunks() {
-        while !closed, chunksInFlight < Self.maxChunksInFlight, let (clip, next) = outgoing {
-            outgoing = next + 1 < clip.messageCount() ? (clip, next + 1) : nil
+        while !closed, chunksInFlight < Self.maxChunksInFlight, let chunk = nextChunk() {
             chunksInFlight += 1
-            connection.send(content: SynclikoProtocol.encode(clip.message(at: next)).encoded(), completion: .contentProcessed { [weak self] error in
+            connection.send(content: SynclikoProtocol.encode(chunk).encoded(), completion: .contentProcessed { [weak self] error in
                 guard let self else { return }
                 chunksInFlight -= 1
-                if let error { close(reason: "send failed: \(error)") } else { sendChunks() }
+                if let error { return close(reason: "send failed: \(error)") }
+                lastSent = Date()
+                sendChunks()
             })
         }
     }
@@ -110,7 +137,8 @@ public final class SyncSession: @unchecked Sendable {
             connection.send(content: SynclikoProtocol.encode(message).encoded(), completion: .contentProcessed { [weak self] _ in
                 self?.close(reason: reason)
             })
-            queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.close(reason: reason) }
+            // Not weak: the server has let go of a session whose device was removed, and nobody else would close it.
+            queue.asyncAfter(deadline: .now() + 1) { [self] in close(reason: reason) }
         }
     }
 
@@ -119,6 +147,7 @@ public final class SyncSession: @unchecked Sendable {
             guard !closed else { return }
             closed = true
             outgoing = nil
+            fileData = []
             pingTimer?.cancel()
             connection.cancel()
             handler?(self, .closed(reason))
@@ -200,6 +229,9 @@ public final class SyncSession: @unchecked Sendable {
         case .pong: break
         case .requestLatest: emit(.requestLatest)
         case .endpoints(let e): emit(.endpoints(e.endpoints))
+        case .fileOffer, .fileAccept, .fileChunk, .fileEnd, .fileProgress, .fileDone, .fileCancel:
+            guard clipsAllowed else { return }
+            emit(.file(message))
         case .error(let e): emit(.remoteError(e))
         }
     }

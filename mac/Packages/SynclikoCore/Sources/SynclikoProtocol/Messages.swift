@@ -1,6 +1,13 @@
 import Foundation
 
-public enum Platform: String, Codable, Sendable { case macos, android }
+public enum Platform: String, Codable, Sendable {
+    case macos, android, other
+
+    /// A device of a kind this version doesn't know can still sync.
+    public init(from decoder: any Decoder) throws {
+        self = Platform(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+    }
+}
 
 public struct Hello: Codable, Sendable, Equatable {
     public var protocolVersion: Int
@@ -11,15 +18,20 @@ public struct Hello: Codable, Sendable, Equatable {
     /// The user paused syncing on this device: it takes no clips for now. Sent again when it changes.
     /// Optional, because versions before 0.4 neither send nor expect it.
     public var paused: Bool?
+    /// What this device can do beyond the first version of the protocol (see `Feature`). Absent before 0.5.
+    public var features: [String]?
 
-    public init(protocolVersion: Int = SynclikoProtocol.version, deviceId: String, deviceName: String, platform: Platform, appVersion: String, paused: Bool? = nil) {
+    public init(protocolVersion: Int = SynclikoProtocol.version, deviceId: String, deviceName: String, platform: Platform, appVersion: String, paused: Bool? = nil, features: [String]? = nil) {
         self.protocolVersion = protocolVersion
         self.deviceId = deviceId
         self.deviceName = deviceName
         self.platform = platform
         self.appVersion = appVersion
         self.paused = paused
+        self.features = features
     }
+
+    public func supports(_ feature: String) -> Bool { features?.contains(feature) == true }
 }
 
 public struct PairRequest: Codable, Sendable, Equatable {
@@ -134,6 +146,77 @@ public struct ProtocolErrorMessage: Codable, Sendable, Equatable, Error {
     }
 }
 
+/// Names in `Hello.features`.
+public enum Feature {
+    /// Takes files (PROTOCOL.md §7).
+    public static let files = "files"
+}
+
+/// "I have a file for you." Offered again with the same id after a reconnect.
+public struct FileOffer: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var mime: String
+    /// Unknown for some sources on Android.
+    public var size: Int?
+
+    public init(id: String, name: String, mime: String, size: Int?) {
+        self.id = id
+        self.name = name
+        self.mime = mime
+        self.size = size
+    }
+}
+
+/// A place in a file. As `fileAccept` and `fileProgress`: the bytes the receiver has; as `fileChunk`: where the payload goes.
+public struct FilePosition: Codable, Sendable, Equatable {
+    public var id: String
+    public var offset: Int
+
+    public init(id: String, offset: Int) {
+        self.id = id
+        self.offset = offset
+    }
+}
+
+public struct FileEnd: Codable, Sendable, Equatable {
+    public var id: String
+    public var size: Int
+    /// Of the whole file, however many connections it took.
+    public var sha256: String
+
+    public init(id: String, size: Int, sha256: String) {
+        self.id = id
+        self.size = size
+        self.sha256 = sha256
+    }
+}
+
+public struct FileDone: Codable, Sendable, Equatable {
+    public var id: String
+
+    public init(id: String) { self.id = id }
+}
+
+public struct FileCancel: Codable, Sendable, Equatable {
+    public enum Reason: String, Codable, Sendable {
+        case cancelled, noSpace, failed
+
+        /// Reasons from newer versions still end the transfer.
+        public init(from decoder: any Decoder) throws {
+            self = Reason(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .failed
+        }
+    }
+
+    public var id: String
+    public var reason: Reason
+
+    public init(id: String, reason: Reason) {
+        self.id = id
+        self.reason = reason
+    }
+}
+
 struct Empty: Codable {}
 
 /// A decoded, typed protocol message.
@@ -148,6 +231,13 @@ public enum Message: Sendable, Equatable {
     case pong(Ping)
     case requestLatest
     case endpoints(Endpoints)
+    case fileOffer(FileOffer)
+    case fileAccept(FilePosition)
+    case fileChunk(FilePosition, Data)
+    case fileEnd(FileEnd)
+    case fileProgress(FilePosition)
+    case fileDone(FileDone)
+    case fileCancel(FileCancel)
     case error(ProtocolErrorMessage)
 
     public var type: FrameType {
@@ -162,6 +252,13 @@ public enum Message: Sendable, Equatable {
         case .pong: .pong
         case .requestLatest: .requestLatest
         case .endpoints: .endpoints
+        case .fileOffer: .fileOffer
+        case .fileAccept: .fileAccept
+        case .fileChunk: .fileChunk
+        case .fileEnd: .fileEnd
+        case .fileProgress: .fileProgress
+        case .fileDone: .fileDone
+        case .fileCancel: .fileCancel
         case .error: .error
         }
     }
@@ -179,6 +276,9 @@ public enum SynclikoProtocol {
     public static let alpn = "syncliko/1"
     public static let chunkSize = 262_144
     public static let maxClipSize = 20 * 1_048_576
+    /// How far a sender of a file may run ahead of what the receiver has written: the most that a clip or a pong
+    /// may have to wait behind.
+    public static let fileWindow = 2 * 1_048_576
     public static let latestMaxAge: TimeInterval = 120
     public static let pingInterval: TimeInterval = 45
     public static let idleTimeout: TimeInterval = 120
@@ -204,6 +304,12 @@ public enum SynclikoProtocol {
         case .ping(let v), .pong(let v): return Frame(rawType: type, header: h(v))
         case .requestLatest: return Frame(rawType: type, header: h(Empty()))
         case .endpoints(let v): return Frame(rawType: type, header: h(v))
+        case .fileOffer(let v): return Frame(rawType: type, header: h(v))
+        case .fileAccept(let v), .fileProgress(let v): return Frame(rawType: type, header: h(v))
+        case .fileChunk(let v, let p): return Frame(rawType: type, header: h(v), payload: p)
+        case .fileEnd(let v): return Frame(rawType: type, header: h(v))
+        case .fileDone(let v): return Frame(rawType: type, header: h(v))
+        case .fileCancel(let v): return Frame(rawType: type, header: h(v))
         case .error(let v): return Frame(rawType: type, header: h(v))
         }
     }
@@ -224,6 +330,13 @@ public enum SynclikoProtocol {
         case .pong: return .pong(try h(Ping.self))
         case .requestLatest: return .requestLatest
         case .endpoints: return .endpoints(try h(Endpoints.self))
+        case .fileOffer: return .fileOffer(try h(FileOffer.self))
+        case .fileAccept: return .fileAccept(try h(FilePosition.self))
+        case .fileChunk: return .fileChunk(try h(FilePosition.self), frame.payload)
+        case .fileEnd: return .fileEnd(try h(FileEnd.self))
+        case .fileProgress: return .fileProgress(try h(FilePosition.self))
+        case .fileDone: return .fileDone(try h(FileDone.self))
+        case .fileCancel: return .fileCancel(try h(FileCancel.self))
         case .error: return .error(try h(ProtocolErrorMessage.self))
         }
     }

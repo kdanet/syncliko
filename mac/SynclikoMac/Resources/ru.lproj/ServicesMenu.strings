@@ -1,0 +1,3 @@
+/* Finder's context menu. The keys are the titles in project.yml. */
+"Send with Syncliko" = "Отправить через Syncliko";
+"Send with Syncliko Debug" = "Отправить через Syncliko Debug";

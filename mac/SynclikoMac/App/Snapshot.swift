@@ -1,8 +1,10 @@
 #if DEBUG
 import AppKit
+import Carbon
 import SwiftUI
 import SynclikoProtocol
 import SynclikoTransport
+import UniformTypeIdentifiers
 
 /// Debug builds only: renders every screen to PNG on made-up data and quits, for reviewing the UI
 /// without real devices or real clipboard history:
@@ -37,7 +39,12 @@ enum Snapshot {
                                    token: Data(repeating: 0x5A, count: 16), port: Int(SynclikoProtocol.defaultPort),
                                    hosts: ["192.168.1.20", "100.101.102.103"])
 
+        model.quickPaste.setPreview(.custom(.standard))
         checkRecentRules(model, history)
+        checkLocalCopies(model, fold)
+        checkQuickPasteRules()
+        checkPanel(model)
+        checkFiles(model, fold, tablet)
 
         for dark in [true, false] {
             let suffix = dark ? "dark" : "light"
@@ -57,9 +64,7 @@ enum Snapshot {
             }
             render(MenuView(), model, "menu-search-return-\(suffix)", dark: dark) { window in
                 press("f", in: window)
-                for _ in 0..<5 where !(window.firstResponder is NSTextView) { settle() }
-                (window.firstResponder as? NSTextView)?.insertText("table", replacementRange: NSRange(location: 0, length: 0))
-                settle()
+                type("table", in: window)
                 key(NSDownArrowFunctionKey, code: 125, in: window)
                 settle()
                 key(NSCarriageReturnCharacter, code: 36, in: window)
@@ -71,9 +76,7 @@ enum Snapshot {
             }
             render(MenuView(), model, "menu-search-\(suffix)", dark: dark) { window in
                 press("f", in: window)
-                for _ in 0..<5 where !(window.firstResponder is NSTextView) { settle() }
-                (window.firstResponder as? NSTextView)?.insertText("table", replacementRange: NSRange(location: 0, length: 0))
-                settle()
+                type("table", in: window)
                 key(NSDownArrowFunctionKey, code: 125, in: window)
             }
             model.previewOnline = []
@@ -86,6 +89,10 @@ enum Snapshot {
             model.updates.setPreview(.init(version: "0.4.0", page: UpdateChecker.releasesPage, download: nil))
             render(MenuView(), model, "menu-update-\(suffix)", dark: dark)
             model.updates.setPreview(nil, checked: Date(timeIntervalSinceNow: -3 * 3600))
+            model.setPreview(devices: [], history: [], fromAnotherMac: true)
+            render(MenuView(), model, "menu-another-mac-\(suffix)", dark: dark)
+            render(DevicesSettings(), model, "settings-another-mac-\(suffix)", dark: dark, size: CGSize(width: 500, height: 420))
+            model.setPreview(devices: [fold], fromAnotherMac: false)
             model.setPreview(history: [], candidate: .some(candidate), access: .default, removed: history)
             render(MenuView(), model, "menu-attention-\(suffix)", dark: dark)
             render(PairingView(), model, "pairing-confirm-\(suffix)", dark: dark)
@@ -96,6 +103,7 @@ enum Snapshot {
             model.previewOnline = [fold.fingerprintHex]
             let settings = CGSize(width: 500, height: 420)
             render(GeneralSettings(), model, "settings-general-\(suffix)", dark: dark, size: settings)
+            render(GeneralSettings(), model, "settings-general-all-\(suffix)", dark: dark, size: CGSize(width: 500, height: 860))
             render(RecentSettings(), model, "settings-recent-\(suffix)", dark: dark, size: settings)
             render(DevicesSettings(), model, "settings-devices-\(suffix)", dark: dark, size: settings)
             render(AboutSettings(), model, "settings-about-\(suffix)", dark: dark, size: settings)
@@ -104,15 +112,268 @@ enum Snapshot {
             render(GeneralSettings(), model, "settings-limit-\(suffix)", dark: dark, size: settings)
             model.undoRemoval()
             precondition(model.historyLimit == 30 && model.history == history.sorted { $0.date > $1.date }, "undo of a lower limit")
+            renderQuickPaste(model, history, suffix, dark: dark)
+            renderFiles(model, fold, tablet, history, suffix, dark: dark)
             model.setPreview(pairing: .some(PairingSession(invite: invite, expiresAt: Date(timeIntervalSinceNow: 272))))
             render(PairingView(), model, "pairing-\(suffix)", dark: dark)
         }
         exit(0)
     }
 
+    // MARK: Quick paste
+
+    private static func renderQuickPaste(_ model: AppModel, _ history: [HistoryItem], _ suffix: String, dark: Bool) {
+        let quickPaste = model.quickPaste, items = history.filter(\.pinned) + history.filter { !$0.pinned }
+        var picked: [HistoryItem] = []
+        func panel(_ name: String, interact: ((NSWindow) -> Void)? = nil) {
+            render(QuickPasteView(clips: model.history.count, onPick: { picked.append($0) }), model, "panel-\(name)-\(suffix)", dark: dark, interact: interact)
+        }
+        func expect(_ item: HistoryItem, _ action: String, _ act: () -> Void) {
+            picked = []
+            act()
+            settle()
+            check(picked == [item], "quick paste: \(action) picks \(item.preview.prefix(20).debugDescription)")
+        }
+
+        let local = HistoryItem(clip: .text("git rebase --onto main feature", origin: "mac"), direction: .sent, peerName: nil, date: Date(timeIntervalSinceNow: -90))
+        let more = (1...4).map { HistoryItem(clip: .text("Meeting notes, part \($0)", origin: "mac"), direction: .sent, peerName: nil, date: Date(timeIntervalSinceNow: -30 * 3600 - Double($0))) }
+        model.setPreview(history: history + [local] + more)
+        panel("list")
+        model.setPreview(history: history)
+        panel("short") { window in
+            expect(items[0], "Return") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+            expect(items[3], "⌘4") { press("4", in: window) }
+            expect(items[1], "a click") { click(CGPoint(x: 200, y: 53 + 6 + 48 + 24), in: window) }
+            key(NSDownArrowFunctionKey, code: 125, in: window)
+            key(NSDownArrowFunctionKey, code: 125, in: window)
+            settle()
+            expect(items[2], "Return after two arrows") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+        }
+        model.setPreview(history: Array(history.prefix(3)))
+        panel("arrival") { window in
+            // Something new arrives on top: what the user is about to pick stays selected.
+            model.setPreview(history: [local] + model.history)
+            settle()
+            expect(history[0], "Return after a new clip arrived") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+        }
+        model.setPreview(history: history)
+        panel("search") { window in
+            type("table", in: window)
+            key(NSDownArrowFunctionKey, code: 125, in: window)
+            settle()
+            expect(history[4], "Return on the second result") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+        }
+        panel("nothing") { type("zzz", in: $0) }
+        panel("hover") { movePointer(to: CGPoint(x: 200, y: 53 + 6 + 48 * 2 + 24), in: $0) }
+        model.setPreview(removed: [local])
+        panel("undo")
+        model.setPreview(access: .default, removed: [])
+        panel("no-access")
+        model.setPreview(history: [])
+        panel("empty-no-access")
+        model.setPreview(access: .alwaysAllow)
+        panel("empty")
+        let devices = model.devices
+        model.setPreview(devices: [])
+        check(model.recentGap == .noDevice, "with nothing paired, the panel doesn't ask to copy something")
+        panel("empty-no-device")
+        model.setPreview(devices: devices)
+        model.isPaused = true
+        panel("empty-paused")
+        model.isPaused = false
+        model.historyLimit = 0
+        panel("empty-off")
+        model.historyLimit = 30
+        model.setPreview(history: history, removed: [])
+
+        renderWindow(model, "panel-window-\(suffix)", dark: dark)
+
+        render(CopiedNotice(allow: {}, onDone: {}), model, "notice-allow-\(suffix)", dark: dark)
+        render(CopiedNotice(allow: nil, onDone: {}), model, "notice-\(suffix)", dark: dark)
+
+        func section(_ name: String, interact: ((NSWindow) -> Void)? = nil) {
+            render(Form { QuickPasteSection(quickPaste: quickPaste) }.formStyle(.grouped), model, "shortcut-\(name)-\(suffix)", dark: dark,
+                   size: CGSize(width: 500, height: 210), interact: interact)
+        }
+        /// Starts recording and presses keys. (Through the app: that's where the recorder listens.)
+        func record(_ keys: [(code: Int, modifiers: NSEvent.ModifierFlags)], in window: NSWindow) {
+            click(CGPoint(x: 395, y: 58), in: window)
+            settle()
+            for (code, modifiers) in keys {
+                if let event = keyEvent("x", code: UInt16(code), modifiers: modifiers, in: window) { NSApp.sendEvent(event) }
+            }
+            settle()
+        }
+        section("allowed")
+        quickPaste.setPreview(.custom(.standard), mayPaste: false)
+        section("on") { window in
+            record([(kVK_ANSI_B, [.command, .shift])], in: window)
+            check(quickPaste.shortcut == KeyShortcut(keyCode: kVK_ANSI_B, modifiers: [.command, .shift]) && !quickPaste.isRecording, "the recorder takes ⇧⌘B")
+            record([(kVK_Escape, [])], in: window)
+            check(quickPaste.shortcut?.keyCode == kVK_ANSI_B && !quickPaste.isRecording, "Esc keeps the shortcut")
+            record([(kVK_ANSI_K, .option), (kVK_ANSI_V, .command)], in: window)
+            check(quickPaste.shortcut?.keyCode == kVK_ANSI_B && quickPaste.isRecording, "the recorder refuses ⌥K and ⌘V and waits on")
+            if let event = keyEvent("", code: UInt16(kVK_Escape), modifiers: [], in: window) { NSApp.sendEvent(event) }
+            record([(kVK_Delete, [])], in: window)
+            check(quickPaste.choice == .off && !quickPaste.isRecording, "Delete clears it")
+            quickPaste.setPreview(.custom(.standard), mayPaste: false)
+        }
+        for (name, keys) in [("recording", []), ("problem", [(kVK_ANSI_K, .option)])] as [(String, [(Int, NSEvent.ModifierFlags)])] {
+            var window: NSWindow?
+            section(name) { record(keys, in: $0); window = $0 }
+            window?.resignKey()
+            check(!quickPaste.isRecording, "leaving the window ends recording")
+        }
+        quickPaste.setPreview(.standard, voiceOver: true)
+        section("voiceover")
+        quickPaste.setPreview(.custom(KeyShortcut(keyCode: kVK_Space, modifiers: .command)))
+        section("system")
+        quickPaste.setPreview(.off)
+        section("off")
+        quickPaste.setPreview(.custom(.standard))
+    }
+
+    /// The panel in its own window, off the screen and without the keyboard: it would take that from whoever is typing.
+    private static func renderWindow(_ model: AppModel, _ name: String, dark: Bool) {
+        var closed = false
+        let panel = FloatingPanel(QuickPasteView(clips: model.history.count, onPick: { _ in }).environment(model), takesKeyboard: true)
+        panel.onClose = { closed = true }
+        panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        panel.orderFrontRegardless()
+        type("table", in: panel)
+        save(panel.contentView!, name)
+        key(0x1B, code: UInt16(kVK_Escape), in: panel)
+        settle()
+        check(!closed && (panel.firstResponder as? NSTextView)?.string == "", "Esc clears the search first")
+        key(0x1B, code: UInt16(kVK_Escape), in: panel)
+        check(closed, "and then closes the panel")
+        panel.close()
+    }
+
+    private static func checkPanel(_ model: AppModel) {
+        func isClosed(after action: (FloatingPanel) -> Void) -> Bool {
+            var closed = 0
+            let panel = FloatingPanel(Text("Panel").frame(width: 200, height: 100), takesKeyboard: true)
+            panel.onClose = { closed += 1 }
+            check(panel.frame.size == CGSize(width: 200, height: 100) && panel.canBecomeKey && !panel.canBecomeMain, "the panel fits its content and takes the keyboard only")
+            action(panel)
+            action(panel)
+            return closed == 1
+        }
+        check(isClosed { $0.cancelOperation(nil) }, "Esc closes the panel, once")
+        check(isClosed { $0.performClose(nil) }, "so does ⌘W")
+        check(isClosed { $0.resignKey() }, "so does a click outside")
+        // ⌘Q takes the way it takes in the app. If that quits Syncliko, there is no one left to say so but this.
+        let quit = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in print("FAIL ⌘Q in the panel quits Syncliko") }
+        check(isClosed { panel in
+            model.quickPaste.setPreview(panel)
+            if let event = keyEvent("q", code: UInt16(kVK_ANSI_Q), modifiers: .command, in: panel) { NSApp.sendEvent(event) }
+            settle()
+        }, "and so does ⌘Q, which is meant for the app in front")
+        model.quickPaste.setPreview(nil)
+        check(!model.quickPaste.close(), "without a panel, ⌘Q is for Syncliko")
+        NotificationCenter.default.removeObserver(quit)
+        check(!FloatingPanel(Text("Notice"), takesKeyboard: false).canBecomeKey, "the notice leaves the keyboard to the app")
+        let screen = NSRect(x: 1000, y: 100, width: 1000, height: 1000)
+        check(FloatingPanel.origin(of: NSSize(width: 500, height: 400), on: screen) == NSPoint(x: 1250, y: 500), "the panel opens in the upper middle")
+        check(FloatingPanel.origin(of: NSSize(width: 500, height: 900), on: screen).y == 100, "and stays on a low screen")
+    }
+
+    private static func checkQuickPasteRules() {
+        let v = KeyShortcut(keyCode: kVK_ANSI_V, modifiers: [.option, .control, .function, .capsLock])
+        check(v == KeyShortcut(saved: "6144-9") && v.saved == "6144-9", "a shortcut survives saving")
+        check(["", "9", "x-9", "6144-500"].allSatisfy { KeyShortcut(saved: $0) == nil }, "nonsense isn't a shortcut")
+
+        let sources = TISCreateInputSourceList([kTISPropertyInputSourceType as String: kTISTypeKeyboardLayout as String] as CFDictionary, true).takeRetainedValue() as? [TISInputSource] ?? []
+        func layout(_ name: String) -> KeyboardLayout? {
+            sources.first { source in
+                TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String } == "com.apple.keylayout.\(name)"
+            }.flatMap(KeyboardLayout.init)
+        }
+        let us = layout("US"), russian = layout("Russian"), dvorak = layout("Dvorak"), mixed = layout("DVORAK-QWERTYCMD")
+        check(v.label(in: us) == "⌃⌥V" && KeyShortcut(keyCode: kVK_F5, modifiers: [.shift, .command]).label(in: us) == "⇧⌘F5", "shortcuts read as in menus")
+        check(us?.keyCode(typing: "v") == 9 && dvorak?.keyCode(typing: "v") == 47, "V is found where the layout has it")
+        check([us, russian, mixed].allSatisfy { $0?.keyCode(typing: "v", holding: .command) == 9 } && dvorak?.keyCode(typing: "v", holding: .command) == 47,
+              "and so is the V of ⌘V, also in Russian and in Dvorak – QWERTY ⌘")
+
+        func problem(_ code: Int, _ modifiers: NSEvent.ModifierFlags, _ layout: KeyboardLayout?) -> KeyShortcut.Problem? { KeyShortcut(keyCode: code, modifiers: modifiers).problem(in: layout) }
+        check(problem(kVK_ANSI_K, [.option, .shift], us) == .needsCommandOrControl && problem(kVK_ANSI_K, [], us) == .needsCommandOrControl, "a shortcut needs ⌘ or ⌃")
+        check(problem(kVK_ANSI_K, .control, us) == nil && problem(kVK_F6, [], us) == nil && problem(kVK_ANSI_V, [.command, .shift], us) == nil, "⌃K, F6 and ⇧⌘V are fine")
+        check(problem(kVK_ANSI_V, .command, russian) == .neededForEditing && problem(47, .command, dvorak) == .neededForEditing && problem(9, .command, dvorak) == nil,
+              "⌘V isn't, wherever the layout has it")
+        func symbolic(_ enabled: Bool) -> [[String: Any]] {
+            [[kHISymbolicHotKeyCode as String: 9, kHISymbolicHotKeyModifiers as String: controlKey | optionKey, kHISymbolicHotKeyEnabled as String: enabled]]
+        }
+        check(v.isEnabled(in: symbolic(true)) && !v.isEnabled(in: symbolic(false)) && !KeyShortcut(keyCode: 9, modifiers: .control).isEnabled(in: symbolic(true)),
+              "a system shortcut counts while it's on")
+
+        func version(_ major: Int, _ minor: Int) -> OperatingSystemVersion { .init(majorVersion: major, minorVersion: minor, patchVersion: 0) }
+        let old = String(localized: "Accessibility"), new = String(localized: "Device Control and Data Access"), newest = String(localized: "System & App Protection Override")
+        check([version(26, 4), version(27, 0), version(27, 2), version(27, 3), version(28, 0)].map { Pasting.pane($0) } == [old, new, new, newest, newest], "the permission's name by macOS version")
+        check(!Pasting.isAllowed(.apiDisabled, trusted: true) && Pasting.isAllowed(.noValue, trusted: false) && !Pasting.isAllowed(.cannotComplete, trusted: false),
+              "an app the user didn't allow gets no ⌘V")
+        check(MacCheck.isAnotherOne(stored: "a", current: "b") && !MacCheck.isAnotherOne(stored: "a", current: "a") && !MacCheck.isAnotherOne(stored: nil, current: "b")
+              && !MacCheck.isAnotherOne(stored: "a", current: nil), "data from another Mac is noticed, and only that")
+    }
+
+    /// Copies made while no phone is connected.
+    private static func checkLocalCopies(_ model: AppModel, _ device: PairedDevice) {
+        let pasteboard = AppEnvironment.pasteboard
+        func copy(_ text: String) {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            for _ in 0..<3 { settle() } // it's checked twice a second
+        }
+        func texts() -> [String?] { model.history.map(\.clip.text) }
+        model.setPreview(devices: [], history: [])
+        model.setPreviewWatching(true)
+        copy("nothing paired")
+        check(texts().isEmpty, "with nothing paired, no copy is kept")
+        model.setPreview(devices: [device])
+        model.setPreviewWatching(true)
+        copy("one")
+        copy("two")
+        check(model.waitingForPhone, "with the phone away, the latest one waits for it")
+        model.setPreview(devices: [])
+        model.setPreviewWatching(true)
+        check(!model.waitingForPhone, "but not for a phone that is added after it was removed")
+        model.setPreview(devices: [device])
+        model.setPreviewWatching(true)
+        check(texts() == ["two", "one"] && model.history.allSatisfy { $0.peerName == nil }, "with quick paste on, copies go to Recent without a phone")
+        model.isPaused = true
+        copy("paused")
+        model.isPaused = false
+        model.historyLimit = 0
+        copy("no history")
+        model.historyLimit = 30
+        model.quickPaste.setPreview(.off)
+        copy("shortcut off")
+        model.quickPaste.setPreview(.custom(.standard))
+        check(!texts().contains { ["paused", "no history", "shortcut off"].contains($0) }, "but not while paused, with Recent off, or without the shortcut")
+        model.restore(HistoryItem(clip: .text("secret", origin: "mac", sensitive: true), direction: .sent, peerName: nil, date: Date()))
+        for _ in 0..<3 { settle() }
+        check(texts().first == "secret" && model.history.first?.clip.header.sensitive == true, "a picked clip moves to the top and stays secret")
+        for (type, mime) in [(UTType.heic, "image/heic"), (.gif, "image/gif")] {
+            let content = sampleImage(as: type)
+            let image = HistoryItem(clip: Clip.make(kind: .image, mime: mime, content: content, origin: "android"), direction: .received, peerName: nil, date: Date(timeIntervalSinceNow: -60))
+            model.setPreview(history: model.history + [image])
+            let count = model.history.count
+            model.restore(image)
+            for _ in 0..<3 { settle() }
+            let first = model.history.first
+            check(!content.isEmpty && model.history.count == count && first?.clip.content == content && first?.clip.header.mime == mime && first?.id != image.id,
+                  "so does a picked \(type.preferredFilenameExtension ?? ""), without becoming another image")
+        }
+        copy("two")
+        check(texts().first == "two", "what is copied after that is read as usual")
+        model.setPreviewWatching(false)
+        model.setPreview(history: [], removed: [], waiting: false)
+    }
+
     // MARK: Rules of Recent
 
-    private static func check(_ passed: Bool, _ rule: String) { print("\(passed ? "ok  " : "FAIL") \(rule)") }
+    static func check(_ passed: Bool, _ rule: String) { print("\(passed ? "ok  " : "FAIL") \(rule)") }
 
     private static func checkRecentRules(_ model: AppModel, _ clips: [HistoryItem]) {
         let byDate = clips.sorted { $0.date > $1.date }
@@ -151,25 +412,34 @@ enum Snapshot {
 
     // MARK: Interaction
 
-    private static func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+    static func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
 
-    private static func press(_ key: String, in window: NSWindow) {
+    static func press(_ key: String, in window: NSWindow) {
         guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
                                            isARepeat: false, keyCode: 0) else { return }
         _ = window.performKeyEquivalent(with: event)
     }
 
-    private static func key(_ character: Int, code: UInt16, in window: NSWindow) {
-        let characters = String(UnicodeScalar(character)!)
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                           windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                                           isARepeat: false, keyCode: code) else { return }
-        window.sendEvent(event)
+    static func key(_ character: Int, code: UInt16, in window: NSWindow) {
+        if let event = keyEvent(String(UnicodeScalar(character)!), code: code, modifiers: [], in: window) { window.sendEvent(event) }
+    }
+
+    private static func keyEvent(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags, in window: NSWindow) -> NSEvent? {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                         windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                         isARepeat: false, keyCode: code)
+    }
+
+    /// Into the search field, once it has the focus.
+    static func type(_ text: String, in window: NSWindow) {
+        for _ in 0..<5 where !(window.firstResponder is NSTextView) { settle() }
+        (window.firstResponder as? NSTextView)?.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        settle()
     }
 
     /// `point` is measured from the top left corner of the window.
-    private static func click(_ point: CGPoint, in window: NSWindow) {
+    static func click(_ point: CGPoint, in window: NSWindow) {
         let height = window.contentView?.bounds.height ?? 0
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: point.x, y: height - point.y), modifierFlags: [],
@@ -180,7 +450,7 @@ enum Snapshot {
     }
 
     /// What AppKit sends when the pointer enters the window and moves in it.
-    private static func movePointer(to point: CGPoint, in window: NSWindow) {
+    static func movePointer(to point: CGPoint, in window: NSWindow) {
         guard let view = window.contentView else { return }
         window.acceptsMouseMovedEvents = true
         func trackers(_ view: NSView) -> [(NSView, NSTrackingArea)] { view.trackingAreas.map { (view, $0) } + view.subviews.flatMap(trackers) }
@@ -204,7 +474,7 @@ enum Snapshot {
         print("\(copied == item.clip.text ? "ok  " : "FAIL") \(action) copies \(item.preview.prefix(30).debugDescription)")
     }
 
-    private static func render<V: View>(_ view: V, _ model: AppModel, _ name: String, dark: Bool, size: CGSize? = nil, interact: ((NSWindow) -> Void)? = nil) {
+    static func render<V: View>(_ view: V, _ model: AppModel, _ name: String, dark: Bool, size: CGSize? = nil, interact: ((NSWindow) -> Void)? = nil) {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let panel = dark ? Color(white: 0.16) : Color(white: 0.95)
         let host = NSHostingView(rootView: AnyView(view.environment(model).background(panel)))
@@ -224,10 +494,13 @@ enum Snapshot {
             if size == nil { window.setContentSize(host.fittingSize) }
             settle()
         }
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-        host.cacheDisplay(in: host.bounds, to: rep)
+        save(host, name)
         window.orderOut(nil)
+    }
 
+    static func save(_ view: NSView, _ name: String) {
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { return }
         try? png.write(to: URL(fileURLWithPath: directory!).appendingPathComponent("\(name).png"))
     }
@@ -235,6 +508,14 @@ enum Snapshot {
     /// Borderless windows can't become key by default, and controls in a non-key window draw dimmed.
     private final class KeyWindow: NSWindow {
         override var canBecomeKey: Bool { true }
+    }
+
+    private static func sampleImage(as type: UTType) -> Data {
+        let data = NSMutableData()
+        guard let source = CGImageSourceCreateWithData(sampleImage() as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return Data() }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : Data()
     }
 
     private static func sampleImage() -> Data {

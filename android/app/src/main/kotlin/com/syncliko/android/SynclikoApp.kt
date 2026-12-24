@@ -9,7 +9,7 @@ class SynclikoApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (controller.mac.value != null) {
+        if (controller.active.isNotEmpty()) {
             controller.ensureRunning()
             Watchdog.schedule(this)
         }

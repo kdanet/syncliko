@@ -22,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Close
@@ -104,16 +106,28 @@ import com.syncliko.android.core.LocalNetwork
 import com.syncliko.android.core.OemGuidance
 import com.syncliko.android.sync.ConnectionProblem
 import com.syncliko.android.sync.Controller
+import com.syncliko.android.sync.Fate
+import com.syncliko.android.sync.MacState
+import com.syncliko.android.sync.MacStatus
+import com.syncliko.android.sync.SendReport
 import com.syncliko.android.sync.SendResult
+import com.syncliko.android.sync.SyncStatus
+import com.syncliko.android.sync.macNames
+import com.syncliko.android.sync.overallStatus
+import com.syncliko.android.sync.status
 import com.syncliko.protocol.Endpoint
 import com.syncliko.transport.SyncClient
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(controller: Controller, onOpenSettings: () -> Unit) {
+fun HomeScreen(controller: Controller, onSendFiles: () -> Unit, onOpenSettings: () -> Unit) {
     val history = rememberHistoryList(controller)
-    val problem by controller.problem.collectAsStateWithLifecycle()
+    val macs by controller.macs.collectAsStateWithLifecycle()
     val paused by controller.paused.collectAsStateWithLifecycle()
+    val phoneKeyBroken by controller.phoneKeyBroken.collectAsStateWithLifecycle()
+    val status = overallStatus(macs, paused, phoneKeyBroken)
+    val files by controller.files.log.collectAsStateWithLifecycle()
+    val hasReceived = files.over.any { it.location != null }
     val setup = rememberSetup(controller)
     val list = rememberLazyListState()
     val searching = history.query != null
@@ -123,15 +137,16 @@ fun HomeScreen(controller: Controller, onOpenSettings: () -> Unit) {
     fun LazyListScope.cards() {
         // One card, whatever it says: a second one inserted above it would appear out of sight, above the list.
         item(key = "status") {
-            if (problem != ConnectionProblem.NONE && !paused) {
-                ProblemCard(controller, problem, Modifier.animateItem())
+            if (status == SyncStatus.NEEDS_PAIRING || status == SyncStatus.PHONE_KEY_BROKEN) {
+                ProblemCard(controller, macs, status == SyncStatus.PHONE_KEY_BROKEN, Modifier.animateItem())
             } else {
-                StatusCard(controller, Modifier.animateItem())
+                StatusCard(controller, macs, status, onSendFiles, Modifier.animateItem())
             }
         }
         item(key = "auto") { AutoSendCard(controller, onOpenSettings, Modifier.animateItem()) }
         if (setup.needed) item(key = "setup") { SetupCard(setup, Modifier.animateItem()) }
     }
+    fun LazyListScope.files() = fileItems(files, controller, macs, paused, history.now, setup.fileNotifications.takeIf { hasReceived }, setup.declineFileNotifications)
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val topBar = @Composable {
         TopAppBar(
@@ -154,7 +169,10 @@ fun HomeScreen(controller: Controller, onOpenSettings: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
             ) {
                 // While searching, only the results: above the keyboard there's no room for anything else.
-                if (!searching) cards()
+                if (!searching) {
+                    cards()
+                    files()
+                }
                 historyItems(history)
                 if (!searching) item(key = "manual") { ManualSendCard() }
             }
@@ -179,6 +197,7 @@ fun HomeScreen(controller: Controller, onOpenSettings: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(if (width == WidthClass.EXPANDED) 1.15f else 1f).fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars),
                 ) {
+                    if (!searching) files()
                     historyItems(history)
                 }
             }
@@ -191,69 +210,66 @@ private fun SettingsButton(onClick: () -> Unit) {
     IconButton(onClick = onClick) { Icon(Icons.Rounded.Settings, stringResource(R.string.action_settings)) }
 }
 
+/** Nothing is connected, and it's something the user can fix. */
 @Composable
-private fun ProblemCard(controller: Controller, problem: ConnectionProblem, modifier: Modifier) {
-    val mac by controller.mac.collectAsStateWithLifecycle()
-    val name = mac?.name ?: "Mac"
-    val (title, body) = when (problem) {
-        ConnectionProblem.MAC_FORGOT_PHONE -> R.string.problem_forgot_title to R.string.problem_forgot_body
-        ConnectionProblem.PHONE_KEY_BROKEN -> R.string.problem_key_title to R.string.problem_key_body
-        ConnectionProblem.MAC_IDENTITY_CHANGED, ConnectionProblem.NONE -> R.string.problem_identity_title to R.string.problem_identity_body
+private fun ProblemCard(controller: Controller, macs: List<MacState>, phoneKeyBroken: Boolean, modifier: Modifier) {
+    val several = macs.size > 1
+    // No Mac in particular is to blame for the key, so with several it's up to the user which one comes first.
+    val mac = if (phoneKeyBroken) macs.singleOrNull() else macs.firstOrNull { it.status == MacStatus.NEEDS_PAIRING }
+    val (title, body) = when {
+        phoneKeyBroken -> R.string.problem_key_title to (if (several) R.string.problem_key_body_many else R.string.problem_key_body)
+        mac?.problem == ConnectionProblem.MAC_FORGOT_PHONE -> R.string.problem_forgot_title to R.string.problem_forgot_body
+        mac?.problem == ConnectionProblem.PHONE_KEY_REPLACED -> R.string.pair_again_title to R.string.problem_newkey_body
+        else -> R.string.problem_identity_title to R.string.problem_identity_body
     }
+    val onColor = MaterialTheme.colorScheme.onErrorContainer
     SectionCard(modifier, color = MaterialTheme.colorScheme.errorContainer) {
         Row(verticalAlignment = Alignment.Top) {
-            Icon(Icons.Rounded.LinkOff, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Icon(Icons.Rounded.LinkOff, null, tint = onColor)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    stringResource(title, name),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-                Text(
-                    stringResource(body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
+                Text(stringResource(title, mac?.label.orEmpty()), style = MaterialTheme.typography.titleMedium, color = onColor)
+                Text(stringResource(body), style = MaterialTheme.typography.bodyMedium, color = onColor)
             }
         }
         Button(
-            onClick = controller::unpair,
+            onClick = { controller.startAdding(replacing = mac) },
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
             modifier = Modifier.align(Alignment.End),
         ) { Text(stringResource(R.string.action_pair_again)) }
+        if (several && !phoneKeyBroken) MacList(controller, macs.filter { it != mac }, onColor, online = onColor)
     }
 }
 
 @Composable
-private fun StatusCard(controller: Controller, modifier: Modifier) {
-    val mac by controller.mac.collectAsStateWithLifecycle()
-    val state by controller.connection.collectAsStateWithLifecycle()
-    val paused by controller.paused.collectAsStateWithLifecycle()
-    val problem by controller.problem.collectAsStateWithLifecycle()
+private fun StatusCard(controller: Controller, macs: List<MacState>, status: SyncStatus, onSendFiles: () -> Unit, modifier: Modifier) {
     val feedback = LocalFeedback.current
+    val context = LocalContext.current
     val extras = Syncliko.colors
-    val macName = mac?.name ?: "Mac"
-    val status = syncStatus(state, paused, problem)
+    val several = macs.size > 1
     val connected = status == SyncStatus.CONNECTED
+    val name = macNames(context, macs.filter { it.mac.enabled }.ifEmpty { macs }.map { it.label })
 
     val title = when (status) {
         SyncStatus.PAUSED -> stringResource(R.string.status_paused)
-        SyncStatus.PAUSED_ON_MAC -> stringResource(R.string.status_paused_on_mac, macName)
+        SyncStatus.PAUSED_ON_MAC ->
+            stringResource(R.string.status_paused_on_mac, macNames(context, macs.filter { it.status == MacStatus.PAUSED_THERE }.map { it.label }))
         SyncStatus.CONNECTED -> stringResource(R.string.status_connected)
-        SyncStatus.OFFLINE, SyncStatus.NEEDS_PAIRING -> stringResource(R.string.status_offline, macName)
         SyncStatus.CONNECTING -> stringResource(R.string.status_connecting)
+        SyncStatus.ALL_OFF -> if (several) stringResource(R.string.status_all_off) else stringResource(R.string.status_off, name)
+        else -> if (several) stringResource(R.string.status_none_nearby) else stringResource(R.string.status_offline, name)
     }
     val subtitle = when (status) {
-        SyncStatus.PAUSED -> stringResource(R.string.status_paused_body)
+        SyncStatus.PAUSED, SyncStatus.ALL_OFF -> stringResource(R.string.status_paused_body)
         SyncStatus.PAUSED_ON_MAC -> stringResource(R.string.status_paused_on_mac_body)
         SyncStatus.CONNECTED -> {
-            val c = state as SyncClient.State.Connected
-            stringResource(if (c.endpoint.kind == Endpoint.Kind.TAILSCALE) R.string.status_via_tailscale else R.string.status_via_wifi, c.peer.deviceName)
+            val connection = macs.singleOrNull()?.connection as? SyncClient.State.Connected
+            // With several the list below tells.
+            val remote = connection?.endpoint?.kind == Endpoint.Kind.TAILSCALE
+            connection?.let { stringResource(if (remote) R.string.status_via_tailscale else R.string.status_via_wifi, name) }
         }
-        SyncStatus.OFFLINE -> stringResource(R.string.status_offline_hint)
-        SyncStatus.NEEDS_PAIRING -> stringResource(R.string.status_pair_again_hint)
-        SyncStatus.CONNECTING -> stringResource(R.string.status_looking_for, macName)
+        SyncStatus.CONNECTING -> stringResource(R.string.status_looking_for, name)
+        else -> stringResource(if (several) R.string.status_offline_hint_many else R.string.status_offline_hint)
     }
 
     Surface(shape = MaterialTheme.shapes.extraLarge, color = Color.Transparent, modifier = modifier.fillMaxWidth()) {
@@ -272,7 +288,7 @@ private fun StatusCard(controller: Controller, modifier: Modifier) {
                         StatusDot(
                             color = when (status) {
                                 SyncStatus.CONNECTED -> extras.onHero
-                                SyncStatus.PAUSED, SyncStatus.PAUSED_ON_MAC -> MaterialTheme.colorScheme.outline
+                                SyncStatus.PAUSED, SyncStatus.PAUSED_ON_MAC, SyncStatus.ALL_OFF -> MaterialTheme.colorScheme.outline
                                 else -> extras.warning
                             },
                             pulsing = status == SyncStatus.CONNECTING || status == SyncStatus.OFFLINE,
@@ -280,26 +296,43 @@ private fun StatusCard(controller: Controller, modifier: Modifier) {
                         Spacer(Modifier.width(10.dp))
                         Text(title, color = onColor, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(subtitle, color = onColorVariant, style = MaterialTheme.typography.bodyLarge)
-                }
-                when (status) {
-                    SyncStatus.PAUSED -> StatusButton(R.string.action_resume, Icons.Rounded.PlayArrow) { controller.setPaused(false) }
-                    SyncStatus.OFFLINE -> {
-                        // The same button while an attempt runs, so a second tap can't hit something else.
-                        val trying = state is SyncClient.State.Connecting
-                        StatusButton(R.string.conn_reconnect, Icons.Rounded.RestartAlt, busy = trying) { if (!trying) controller.reconnectNow() }
+                    if (subtitle != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(subtitle, color = onColorVariant, style = MaterialTheme.typography.bodyLarge)
                     }
-                    SyncStatus.CONNECTED, SyncStatus.CONNECTING -> StatusButton(
-                        R.string.action_send_clipboard,
-                        Icons.Rounded.ContentPaste,
-                        colors = if (connected) {
-                            ButtonDefaults.filledTonalButtonColors(containerColor = extras.onHero.copy(alpha = 0.18f), contentColor = extras.onHero)
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors()
-                        },
-                    ) { controller.sendCurrentClipboard(force = true) { feedback.show(it) } }
-                    SyncStatus.PAUSED_ON_MAC, SyncStatus.NEEDS_PAIRING -> Unit
+                }
+                if ((several && status != SyncStatus.PAUSED) || status == SyncStatus.ALL_OFF) {
+                    Spacer(Modifier.height(12.dp))
+                    val online = if (connected) extras.onHero else extras.online
+                    MacList(controller, macs, onColor, online, switches = status == SyncStatus.ALL_OFF)
+                    // Why so many need pairing at once. Said here, not for each of them.
+                    if (macs.any { it.status == MacStatus.NEEDS_PAIRING && it.problem == ConnectionProblem.PHONE_KEY_REPLACED }) {
+                        Text(stringResource(R.string.problem_newkey_body), color = onColorVariant, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (status != SyncStatus.PAUSED_ON_MAC && status != SyncStatus.ALL_OFF) {
+                    // The two buttons don't always fit next to each other.
+                    FlowRow(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when (status) {
+                            SyncStatus.PAUSED -> StatusButton(R.string.action_resume, Icons.Rounded.PlayArrow) { controller.setPaused(false) }
+                            SyncStatus.OFFLINE -> {
+                                // The same button while an attempt runs, so a second tap can't hit something else.
+                                val trying = macs.any { it.connection is SyncClient.State.Connecting }
+                                StatusButton(R.string.conn_reconnect, Icons.Rounded.RestartAlt, busy = trying) { if (!trying) controller.reconnectNow() }
+                            }
+                            else -> {
+                                val colors = if (connected) {
+                                    ButtonDefaults.filledTonalButtonColors(containerColor = extras.onHero.copy(alpha = 0.18f), contentColor = extras.onHero)
+                                } else {
+                                    ButtonDefaults.filledTonalButtonColors()
+                                }
+                                StatusButton(R.string.action_send_clipboard, Icons.Rounded.ContentPaste, colors = colors) {
+                                    controller.sendCurrentClipboard(force = true) { feedback.show(it) }
+                                }
+                                StatusButton(R.string.action_send_files, Icons.Rounded.AttachFile, colors = colors, onClick = onSendFiles)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -314,7 +347,6 @@ private fun StatusButton(
     colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(),
     onClick: () -> Unit,
 ) {
-    Spacer(Modifier.height(20.dp))
     FilledTonalButton(onClick = onClick, colors = colors) {
         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(icon, null, Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
@@ -322,21 +354,28 @@ private fun StatusButton(
     }
 }
 
-fun sendResultText(context: Context, result: SendResult, macName: String): String = when (result) {
-    SendResult.SENT -> context.getString(R.string.send_sent, macName)
-    SendResult.QUEUED -> context.getString(R.string.send_queued, macName)
-    SendResult.NOTHING -> context.getString(R.string.send_nothing)
-    SendResult.DUPLICATE -> context.getString(R.string.send_duplicate, macName)
-    SendResult.PAUSED -> context.getString(R.string.send_paused)
-    SendResult.TOO_LARGE -> context.getString(R.string.send_too_large)
-    SendResult.UNSUPPORTED -> context.getString(R.string.send_unsupported)
-    SendResult.NOT_PAIRED -> context.getString(R.string.send_not_paired)
-    SendResult.PAUSED_ON_MAC -> context.getString(R.string.send_paused_on_mac, macName)
+fun sendResultText(context: Context, report: SendReport): String {
+    fun names(fate: Fate) = macNames(context, report.macs(fate))
+    val waiting = report.macs(Fate.WAITING).size
+    return when (report.result) {
+        SendResult.SENT ->
+            if (waiting == 0) context.getString(R.string.send_sent, names(Fate.SENT))
+            else context.resources.getQuantityString(R.plurals.send_sent_some, waiting, names(Fate.SENT), names(Fate.WAITING))
+        SendResult.QUEUED -> context.resources.getQuantityString(R.plurals.send_queued, waiting, names(Fate.WAITING))
+        SendResult.NOTHING -> context.getString(R.string.send_nothing)
+        SendResult.DUPLICATE -> context.getString(R.string.send_duplicate, names(Fate.HAS_IT))
+        SendResult.PAUSED -> context.getString(R.string.send_paused)
+        SendResult.TOO_LARGE -> context.getString(R.string.send_too_large)
+        SendResult.UNSUPPORTED -> context.getString(R.string.send_unsupported)
+        SendResult.NOT_PAIRED -> context.getString(R.string.send_not_paired)
+        SendResult.PAUSED_ON_MAC -> context.getString(R.string.send_paused_on_mac, names(Fate.PAUSED))
+        SendResult.ALL_OFF -> context.getString(R.string.send_all_off)
+    }
 }
 
 /** For the invisible activities (share, selection menu, tile), which have no UI to host a snackbar. */
-fun toast(context: Context, result: SendResult, macName: String) {
-    Toast.makeText(context, sendResultText(context, result, macName), Toast.LENGTH_SHORT).show()
+fun toast(context: Context, report: SendReport) {
+    Toast.makeText(context, sendResultText(context, report), Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -393,6 +432,9 @@ private class Setup(
     val restricted: Boolean,
     val battery: Boolean,
     val autostart: (() -> Unit)?,
+    /** For the line in Files, where the card doesn't ask (any more). */
+    val fileNotifications: (() -> Unit)?,
+    val declineFileNotifications: () -> Unit,
 ) {
     val needed get() = localNetwork != null || notifications != null || restricted || battery || autostart != null
 }
@@ -401,10 +443,11 @@ private class Setup(
 private fun rememberSetup(controller: Controller): Setup {
     val context = LocalContext.current
     val activity = LocalActivity.current
-    val state by controller.connection.collectAsStateWithLifecycle()
+    val macs by controller.macs.collectAsStateWithLifecycle()
     val hosted by controller.hostedByAccessibility.collectAsStateWithLifecycle()
     var notificationsGranted by remember { mutableStateOf(true) }
     var notificationsDeclined by remember { mutableStateOf(controller.store.notificationsDeclined) }
+    var fileNotificationsDeclined by remember { mutableStateOf(controller.store.fileNotificationsDeclined) }
     var batteryUnrestricted by remember { mutableStateOf(true) }
     var backgroundRestricted by remember { mutableStateOf(false) }
     var localNetwork by remember { mutableStateOf(true) }
@@ -437,16 +480,17 @@ private fun rememberSetup(controller: Controller): Setup {
         if (granted) controller.reconnectNow() else if (refusedForGood(LocalNetwork.PERMISSION)) context.startActivity(OemGuidance.appDetails(context))
     }
 
+    val allowNotifications = {
+        askedAt = SystemClock.elapsedRealtime()
+        if (Build.VERSION.SDK_INT >= 33) requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     return Setup(
         // Connected over the LAN already works; don't nag.
         localNetwork = {
             askedAt = SystemClock.elapsedRealtime()
             requestLocalNetwork.launch(LocalNetwork.PERMISSION)
-        }.takeIf { !localNetwork && state !is SyncClient.State.Connected },
-        notifications = {
-            askedAt = SystemClock.elapsedRealtime()
-            if (Build.VERSION.SDK_INT >= 33) requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }.takeIf { !notificationsGranted && !notificationsDeclined },
+        }.takeIf { !localNetwork && macs.none { it.isConnected } },
+        notifications = allowNotifications.takeIf { !notificationsGranted && !notificationsDeclined },
         declineNotifications = {
             controller.store.notificationsDeclined = true
             notificationsDeclined = true
@@ -459,6 +503,11 @@ private fun rememberSetup(controller: Controller): Setup {
             controller.store.autostartAcknowledged = true
             autostartDone = true
         }.takeIf { OemGuidance.hasAutostartScreen && !autostartDone },
+        fileNotifications = allowNotifications.takeIf { !notificationsGranted && notificationsDeclined && !fileNotificationsDeclined },
+        declineFileNotifications = {
+            controller.store.fileNotificationsDeclined = true
+            fileNotificationsDeclined = true
+        },
     )
 }
 

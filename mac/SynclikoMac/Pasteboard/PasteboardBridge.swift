@@ -23,6 +23,8 @@ final class PasteboardBridge {
     private var timer: Timer?
     private let deviceId: String
     private let readQueue = DispatchQueue(label: "syncliko.pasteboard.read", qos: .userInitiated)
+    /// The clip from Recent that is on the pasteboard now. Reading it back could give another one: a HEIC would become a JPEG.
+    private var restored: (clip: Clip, changeCount: Int)?
     var onChange: (() -> Void)?
 
     init(deviceId: String) {
@@ -63,8 +65,14 @@ final class PasteboardBridge {
     func read(_ completion: @escaping @MainActor (Clip?, _ isCurrent: Bool) -> Void) {
         let deviceId = self.deviceId
         let changeCount = pasteboard.changeCount
+        if restored?.changeCount != changeCount { restored = nil }
+        let restored = restored?.clip
         readQueue.async {
-            let clip = Self.readClip(from: AppEnvironment.pasteboard, deviceId: deviceId) { AppEnvironment.pasteboard.changeCount == changeCount }
+            let clip = if let restored {
+                Clip.make(kind: restored.kind, mime: restored.header.mime, content: restored.content, origin: deviceId, sensitive: restored.header.sensitive)
+            } else {
+                Self.readClip(from: AppEnvironment.pasteboard, deviceId: deviceId) { AppEnvironment.pasteboard.changeCount == changeCount }
+            }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { completion(clip, AppEnvironment.pasteboard.changeCount == changeCount) }
             }
@@ -140,7 +148,7 @@ final class PasteboardBridge {
     /// so the next poll picks it up and syncs it like any local copy.
     func restore(_ clip: Clip) {
         guard let item = makeItem(clip, markOrigin: false) else { return }
-        pasteboard.clearContents()
+        restored = (clip, pasteboard.clearContents())
         pasteboard.writeObjects([item])
     }
 

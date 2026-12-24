@@ -33,17 +33,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,10 +74,16 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.syncliko.android.R
 import com.syncliko.android.sync.Controller
 import com.syncliko.android.sync.PairingState
+import kotlinx.coroutines.flow.filterNotNull
 
+/** Pairing: the first Mac, one more, or one that has to be paired again (see [Controller.adding]). */
 @Composable
 fun OnboardingScreen(controller: Controller) {
     val pairing by controller.pairing.collectAsStateWithLifecycle()
+    // The last one, also while the screen fades out after it's closed: its title stays the same until the end.
+    var adding by remember { mutableStateOf(controller.adding.value) }
+    LaunchedEffect(controller) { controller.adding.filterNotNull().collect { adding = it } }
+    val phoneKeyBroken by controller.phoneKeyBroken.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     fun scan() {
@@ -113,8 +122,20 @@ fun OnboardingScreen(controller: Controller) {
         withLocalNetwork { controller.pair(text.orEmpty()) }
     }
 
-    BackHandler(enabled = pairing != PairingState.Idle) {
-        if (pairing is PairingState.Failed) controller.resetPairing() else controller.cancelPairing()
+    BackHandler(enabled = pairing != PairingState.Idle || adding != null) {
+        when (pairing) {
+            PairingState.Idle -> controller.stopAdding()
+            is PairingState.Failed -> controller.resetPairing()
+            else -> controller.cancelPairing()
+        }
+    }
+
+    val replacing = adding?.replacing
+    val (title, tagline) = when {
+        adding == null -> stringResource(R.string.app_name) to stringResource(R.string.onb_tagline)
+        replacing != null -> stringResource(R.string.pair_again_title, replacing.label) to null
+        phoneKeyBroken -> stringResource(R.string.action_pair_again) to stringResource(R.string.problem_key_body_many)
+        else -> stringResource(R.string.add_mac) to stringResource(R.string.add_mac_body)
     }
 
     val window = windowSize()
@@ -136,7 +157,7 @@ fun OnboardingScreen(controller: Controller) {
                     contentAlignment = Alignment.Center,
                 ) {
                     when (state) {
-                        PairingState.Idle -> Welcome(twoColumns, onScan = { withLocalNetwork(::scan) }, onPaste = ::pasteLink)
+                        PairingState.Idle -> Welcome(title, tagline, twoColumns, onScan = { withLocalNetwork(::scan) }, onPaste = ::pasteLink)
                         PairingState.Connecting -> Progress(stringResource(R.string.pair_connecting), null, onCancel = controller::cancelPairing)
                         is PairingState.AwaitingConfirmation -> Progress(
                             stringResource(R.string.pair_confirm_title),
@@ -147,6 +168,11 @@ fun OnboardingScreen(controller: Controller) {
                         )
                         is PairingState.Failed -> Failure(state.reason, onRetry = controller::resetPairing)
                     }
+                }
+            }
+            if (adding != null && pairing == PairingState.Idle) {
+                IconButton(onClick = controller::stopAdding, modifier = Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.action_back))
                 }
             }
         }
@@ -182,19 +208,19 @@ private fun Hero(icon: ImageVector, pulse: Boolean = false, size: Int = 112) {
 }
 
 @Composable
-private fun Welcome(twoColumns: Boolean, onScan: () -> Unit, onPaste: () -> Unit) {
+private fun Welcome(title: String, tagline: String?, twoColumns: Boolean, onScan: () -> Unit, onPaste: () -> Unit) {
     if (twoColumns) {
         Row(
             Modifier.widthIn(max = 960.dp).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Intro() }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Intro(title, tagline) }
             Column(Modifier.weight(1f)) { Actions(onScan, onPaste) }
         }
     } else {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Intro()
+            Intro(title, tagline)
             Spacer(Modifier.height(36.dp))
             Actions(onScan, onPaste)
         }
@@ -202,13 +228,16 @@ private fun Welcome(twoColumns: Boolean, onScan: () -> Unit, onPaste: () -> Unit
 }
 
 @Composable
-private fun Intro() {
+private fun Intro(title: String, tagline: String?) {
     BrandTile()
     Spacer(Modifier.height(28.dp))
-    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+    // A sentence with the name of a Mac needs more room than ours.
+    val style = if (title == stringResource(R.string.app_name)) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium
+    Text(title, style = style, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    if (tagline == null) return
     Spacer(Modifier.height(10.dp))
     Text(
-        stringResource(R.string.onb_tagline),
+        tagline,
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,

@@ -30,12 +30,7 @@ struct GeneralSettings: View {
                 Toggle("Sync clipboard", isOn: Binding(get: { !model.isPaused }, set: { model.isPaused = !$0 }))
                 Toggle("Open at login", isOn: $model.launchAtLogin)
                 if model.loginItemStatus == .requiresApproval {
-                    Label {
-                        Text("Approve Syncliko in System Settings → General → Login Items.")
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    }
-                    .font(.caption)
+                    SettingsWarning("Approve Syncliko in System Settings → General → Login Items.")
                 }
                 Toggle("Show in menu bar", isOn: $showInMenuBar)
                 if !showInMenuBar {
@@ -48,6 +43,7 @@ struct GeneralSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            QuickPasteSection(quickPaste: model.quickPaste)
             Section {
                 Picker("Keep in Recent", selection: $model.historyLimit) {
                     ForEach(AppModel.historyLimits, id: \.self) { limit in
@@ -63,9 +59,14 @@ struct GeneralSettings: View {
             } header: {
                 Text("Recent")
             } footer: {
-                Text("Copies a password manager marks as secret show as “Password or code” until you reveal them.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.keepsLocalCopies
+                         ? "Recent keeps everything you copy on this Mac, even with no phone around, and what your phone sends. It’s stored on this Mac only, passwords included."
+                         : "Recent keeps what this Mac and your phone send each other. It’s stored on this Mac only, passwords included.")
+                    Text("Copies a password manager marks as secret show as “Password or code” until you reveal them.")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             UpdatesSection(updates: model.updates)
         }
@@ -116,7 +117,9 @@ struct DevicesSettings: View {
     var body: some View {
         Form {
             Section {
-                if model.devices.isEmpty {
+                if model.isFromAnotherMac {
+                    SettingsWarning("This Mac was set up from another one. Add your phone again.")
+                } else if model.devices.isEmpty {
                     Text("No devices yet. Add your Android phone to start syncing.")
                         .foregroundStyle(.secondary)
                 }
@@ -177,13 +180,18 @@ struct DevicesSettings: View {
     }
 }
 
-/// Recent clips in a window of their own: the only way to them while the menu bar icon is hidden.
+/// Files and recent clips in a window of their own: the only way to them while the menu bar icon is hidden.
 struct RecentSettings: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        RecentClips(style: .window)
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        VStack(alignment: .leading, spacing: 0) {
+            if !model.devices.isEmpty { FilesSection(offersSending: true) }
+            RecentClips(style: .window)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

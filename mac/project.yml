@@ -10,8 +10,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "9"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     ENABLE_HARDENED_RUNTIME: YES
@@ -33,6 +33,8 @@ targets:
         # app must not take over its port or read its clips.
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.syncliko.mac.debug
+          SYNCLIKO_SERVICE_PORT: SynclikoDebug
+          SYNCLIKO_SERVICE_TITLE: Send with Syncliko Debug
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.syncliko.mac
         PRODUCT_NAME: Syncliko
@@ -42,4 +44,7 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Danil Kuksenok. MIT License."
         INFOPLIST_FILE: SynclikoMac/Resources/Info.plist
+        # The service in Finder's context menu; its Russian title is in ServicesMenu.strings.
+        SYNCLIKO_SERVICE_PORT: Syncliko
+        SYNCLIKO_SERVICE_TITLE: Send with Syncliko
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

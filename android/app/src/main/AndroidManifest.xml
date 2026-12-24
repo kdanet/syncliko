@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Not falling asleep in the middle of a file. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Pro capture: reading the clipboard via a short-lived focus window. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -60,13 +62,13 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Syncliko.Invisible" />
 
-        <!-- Invisible activity: briefly takes focus to read the clipboard (Android 10+ rule), sends, finishes. -->
+        <!-- Takes what other apps share. Invisible, except to ask for the Mac or while files take long to open. With them it
+             has to stay until all are open, also if the user leaves meanwhile: hence no noHistory. -->
         <activity
             android:name=".capture.SendActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|keyboard|keyboardHidden|navigation|fontScale|locale|layoutDirection"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:noHistory="true"
             android:taskAffinity=""
             android:label="@string/send_to_mac"
             android:theme="@style/Theme.Syncliko.Invisible">
@@ -77,11 +79,19 @@
             </intent-filter>
             <intent-filter android:label="@string/send_to_mac">
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-                <data android:mimeType="image/*" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- Not exported: opens received files for the app and its notifications. -->
+        <activity
+            android:name=".files.OpenFileActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <activity
             android:name=".capture.FocusActivity"

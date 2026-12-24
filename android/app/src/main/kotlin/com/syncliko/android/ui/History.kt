@@ -87,6 +87,7 @@ import com.syncliko.android.R
 import com.syncliko.android.core.HistoryItem
 import com.syncliko.android.sync.Controller
 import com.syncliko.android.sync.SendResult
+import com.syncliko.android.sync.macNames
 import com.syncliko.protocol.ClipKind
 import com.syncliko.protocol.SynclikoProtocol
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +102,8 @@ class HistoryListState(
     val total: Int,
     val clearable: Boolean,
     val hideSecrets: Boolean,
+    /** With several Macs, captions say which one. */
+    val severalMacs: Boolean,
     val now: LongState,
     val query: String?,
     val onQuery: (String?) -> Unit,
@@ -119,6 +122,7 @@ class HistoryListState(
 fun rememberHistoryList(controller: Controller): HistoryListState {
     val history by controller.history.collectAsStateWithLifecycle()
     val hideSecrets by controller.hideSecrets.collectAsStateWithLifecycle()
+    val macs by controller.macs.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val feedback = LocalFeedback.current
     val messenger = LocalMessenger.current
@@ -162,6 +166,7 @@ fun rememberHistoryList(controller: Controller): HistoryListState {
         total = history.size,
         clearable = history.any { !it.pinned },
         hideSecrets = hideSecrets,
+        severalMacs = macs.size > 1,
         now = now,
         query = query,
         onQuery = {
@@ -171,10 +176,10 @@ fun rememberHistoryList(controller: Controller): HistoryListState {
         focusSearch = focusSearch,
         onSearchFocused = { focusSearch = false },
         onCopy = { item ->
-            controller.restore(item) { onClipboard, result ->
+            controller.restore(item) { onClipboard, report ->
                 when {
                     onClipboard -> messenger.show(copied)
-                    result == SendResult.SENT -> feedback.show(result)
+                    report?.result == SendResult.SENT -> feedback.show(report)
                     else -> messenger.show(copyFailed)
                 }
             }
@@ -290,7 +295,7 @@ private fun HistoryRow(item: HistoryItem, state: HistoryListState, modifier: Mod
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (item.header.kind == ClipKind.URL && !hidden) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )
-                HistoryCaption(item, state.now)
+                HistoryCaption(item, state)
             }
             HistoryMenu(item, state, secret, revealed, onReveal = { revealed = !revealed })
         }
@@ -298,7 +303,8 @@ private fun HistoryRow(item: HistoryItem, state: HistoryListState, modifier: Mod
 }
 
 @Composable
-private fun HistoryCaption(item: HistoryItem, now: LongState) {
+private fun HistoryCaption(item: HistoryItem, state: HistoryListState) {
+    val now = state.now
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (item.pinned) {
@@ -315,23 +321,29 @@ private fun HistoryCaption(item: HistoryItem, now: LongState) {
             tint = variant,
         )
         val age = now.longValue - item.at
-        val where = stringResource(
-            when {
-                item.received -> R.string.history_from_mac
-                item.delivered -> R.string.history_to_mac
-                age < SynclikoProtocol.LATEST_MAX_AGE_MS -> R.string.history_waiting // on its way, or for the Mac to appear
-                else -> R.string.history_not_delivered
-            },
-        )
-        val time = if (age < 60_000) {
-            stringResource(R.string.history_just_now)
-        } else {
-            remember(item.at, now.longValue) {
-                DateUtils.getRelativeTimeSpanString(item.at, now.longValue, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
-            }
+        val where = when {
+            item.received && state.severalMacs && item.from != null -> stringResource(R.string.history_from, item.from)
+            item.received -> stringResource(R.string.history_from_mac)
+            item.delivered && state.severalMacs && item.deliveredTo.isNotEmpty() ->
+                stringResource(R.string.history_to, macNames(LocalContext.current, item.deliveredTo))
+            item.delivered -> stringResource(R.string.history_to_mac)
+            // On its way, or for a Mac to appear.
+            age < SynclikoProtocol.LATEST_MAX_AGE_MS -> stringResource(if (state.severalMacs) R.string.history_waiting_many else R.string.history_waiting)
+            else -> stringResource(R.string.history_not_delivered)
         }
-        Text("$where · $time", style = MaterialTheme.typography.labelMedium, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("$where · ${timeAgo(item.at, now.longValue)}", style = MaterialTheme.typography.labelMedium, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** "just now", "5 min. ago". With non-breaking spaces, so that a caption breaks before it and not inside. */
+@Composable
+fun timeAgo(at: Long, now: Long): String {
+    val time = if (now - at < 60_000) {
+        stringResource(R.string.history_just_now)
+    } else {
+        remember(at, now) { DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString() }
+    }
+    return time.replace(' ', '\u00A0')
 }
 
 @Composable

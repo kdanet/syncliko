@@ -83,8 +83,9 @@
           <dt>Encryption</dt><dd>TLS 1.3, mutual authentication, certificates pinned by SHA-256</dd>
           <dt>Network</dt><dd>Same Wi-Fi via Bonjour <code>_syncliko._tcp</code> on port <code>47823</code>, or Tailscale by MagicDNS name or 100.x address</dd>
           <dt>Latency</dt><dd>0.1–0.4 s from copy to the other clipboard on Wi-Fi, measured on a Galaxy Z Fold 8</dd>
-          <dt>Battery</dt><dd>The connection sleeps 30 s after the screen turns off and reconnects in about 0.2 s when it turns on. Anything you copied on the Mac in the last 2 minutes is waiting.</dd>
+          <dt>Battery</dt><dd>The connection sleeps 30 s after the screen turns off and reconnects in about 0.2 s when it turns on. Anything you copied on the Mac in the last 2 minutes is waiting. A file on its way is finished first.</dd>
           <dt>Data</dt><dd>Text, links and images (PNG, JPEG, HEIC) up to 20 MB, in 256 KB chunks</dd>
+          <dt>Files</dt><dd>Any type and size, only when you send them. Checked with SHA-256, go on after a lost connection, and always let a copy go first.</dd>
           <dt>Servers</dt><dd>None. No accounts, no analytics.</dd>
           <dt>Requires</dt><dd>Android 12+ (phones, tablets, foldables) and macOS 26+ on Apple silicon</dd>
         </dl>
@@ -114,7 +115,7 @@
 
 <footer>
   <div class="wrap">
-    <span class="foot-brand"><svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true"><rect class="mark-tile" width="100" height="100" rx="22"/><g transform="translate(50 50) scale(0.8) translate(-50 -50)" fill="none" stroke-width="13"><path class="mark-a" d="M66 22H50A14 14 0 0 0 50 50"/><path class="mark-b" d="M50 50A14 14 0 0 1 50 78H34"/></g></svg>Syncliko<span class="foot-ver">0.4.0</span></span>
+    <span class="foot-brand"><svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true"><rect class="mark-tile" width="100" height="100" rx="22"/><g transform="translate(50 50) scale(0.8) translate(-50 -50)" fill="none" stroke-width="13"><path class="mark-a" d="M66 22H50A14 14 0 0 0 50 50"/><path class="mark-b" d="M50 50A14 14 0 0 1 50 78H34"/></g></svg>Syncliko<span class="foot-ver">0.5.0</span></span>
     <span>No analytics, no cookies, no servers. Your clipboard stays between your devices.</span>
     <span class="foot-links"><a class="foot-link" href="./">Home</a><a class="foot-link" href="https://github.com/kdanet/syncliko" rel="noopener">GitHub</a></span>
   </div>

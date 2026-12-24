@@ -21,10 +21,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -50,7 +53,7 @@ class Session(
 
     val host: String = socket.inetAddress.hostAddress
     private val output = BufferedOutputStream(socket.outputStream, 64 * 1024)
-    private val input = DataInputStream(BufferedInputStream(socket.inputStream, 64 * 1024))
+    private val input = DataInputStream(BufferedInputStream(Listener(socket.inputStream), 64 * 1024))
     private val closed = AtomicBoolean(false)
     private val channel = Channel<Event>(Channel.UNLIMITED)
     private val assembler = ClipAssembler()
@@ -58,23 +61,33 @@ class Session(
     private sealed interface Outgoing {
         class Control(val bytes: ByteArray) : Outgoing
         class Content(val clip: Clip) : Outgoing
+        class FileData(val message: Message) : Outgoing
     }
 
     private val outgoing = Channel<Outgoing>(Channel.UNLIMITED)
+    /** Pieces of a file. They go only when there's nothing else to send. */
+    private val fileData = Channel<Outgoing.FileData>(Channel.UNLIMITED)
     private val reader: Job
     private val writer: Job
     private val pinger: Job
 
-    /** Clip id → when to give up on its ack. Set once the clip is written, not when it's queued. */
-    private val ackDeadlines = ConcurrentHashMap<String, Long>()
+    private val acks = AckWatch()
     /** When the write in progress started; 0 while none is. A write that hangs means the link is gone. */
     @Volatile private var writingSince = 0L
-    @Volatile private var lastWrittenAt = 0L
+    @Volatile internal var lastWrittenAt = 0L
+        private set
     @Volatile private var writingBigClip = false
+    @Volatile private var fileWrittenAt: Long? = null
     private val pendingPong = AtomicReference<CompletableDeferred<Unit>?>(null)
 
+    /** Counts bytes, not frames: over a slow link a single chunk can take longer than anyone here is ready to wait. */
     @Volatile var lastReceivedAt: Long = clock()
         private set
+
+    private inner class Listener(stream: InputStream) : FilterInputStream(stream) {
+        override fun read(): Int = super.read().also { if (it >= 0) lastReceivedAt = clock() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) lastReceivedAt = clock() }
+    }
 
     val events: Flow<Event> = channel.receiveAsFlow()
     val isOpen: Boolean get() = !closed.get()
@@ -101,7 +114,7 @@ class Session(
                     send(Message.PingMsg(Ping(System.currentTimeMillis())))
                 }
                 val now = clock()
-                if (ackDeadlines.values.any { now > it }) close("ack timeout")
+                if (acks.isOverdue(now, lastReceivedAt)) close("ack timeout")
                 if (writingSince.let { it != 0L && now - it > WRITE_STALL_MS }) close("write stalled")
             }
         }
@@ -112,18 +125,22 @@ class Session(
 
     /**
      * Writes messages in order, and big clips chunk by chunk between them, so pongs and acks don't wait behind
-     * 20 MB. Only the newest copy matters: any newer clip takes the place of a big one still on its way.
+     * 20 MB. Only the newest copy matters: any newer clip takes the place of a big one still on its way. Files are last.
      */
     private suspend fun writeLoop() {
         var big: Clip? = null
         var next = 0
         while (true) {
             writingBigClip = big != null
-            // Queued messages first; with none, the next chunk of the big clip; with neither, wait.
+            // Queued messages first; with none, the next chunk of the big clip, then of a file; with nothing at all, wait.
             var item = outgoing.tryReceive().getOrNull()
-            if (item == null && big == null) item = flushAndWait() ?: return
+            if (item == null && big == null) item = fileData.tryReceive().getOrNull() ?: flushAndWait() ?: return
             when (item) {
                 is Outgoing.Control -> write(item.bytes)
+                is Outgoing.FileData -> {
+                    write(SynclikoProtocol.encode(item.message).encode())
+                    fileWrittenAt = clock()
+                }
                 is Outgoing.Content -> if (item.clip.messageCount() == 1) {
                     big = null
                     expectAck(item.clip)
@@ -145,7 +162,10 @@ class Session(
 
     private suspend fun flushAndWait(): Outgoing? {
         guarded { output.flush() }
-        return outgoing.receiveCatching().getOrNull()
+        return select {
+            outgoing.onReceiveCatching { it.getOrNull() }
+            fileData.onReceiveCatching { it.getOrNull() }
+        }
     }
 
     private fun write(bytes: ByteArray) = guarded { output.write(bytes) }
@@ -159,7 +179,7 @@ class Session(
 
     /** What the system buffered for sending (a few MB at most) may still be on its way at a slow link's speed. */
     private fun expectAck(clip: Clip) {
-        ackDeadlines[clip.id] = clock() + ACK_TIMEOUT_MS + minOf(clip.content.size, 4 * 1_048_576) / SLOWEST_LINK_BYTES_PER_MS
+        acks.expect(clip.id, clock(), minOf(clip.content.size, 4 * 1_048_576) / SLOWEST_LINK_BYTES_PER_MS)
     }
 
     /** Queues a message; safe from any thread, including Android's main thread. Returns false if closed. */
@@ -168,10 +188,18 @@ class Session(
 
     fun send(clip: Clip): Boolean = isOpen && outgoing.trySend(Outgoing.Content(clip)).isSuccess
 
+    /** Queues a fileChunk or fileEnd. They keep their order, but everything else overtakes them. */
+    internal fun sendFileData(message: Message) { fileData.trySend(Outgoing.FileData(message)) }
+
+    /** Forgets what [sendFileData] queued and wasn't written yet. Only one file is on its way at a time. */
+    internal fun dropFileData() {
+        do { val dropped = fileData.tryReceive() } while (dropped.isSuccess)
+    }
+
     /**
      * Checks the connection is really alive (after sleep, a Wi-Fi roam, …): sends a ping and waits for
      * the pong. Closes the session and returns false if nothing at all moves in time. Overlapping probes share a
-     * pong, and one that is only late behind a big clip doesn't count against the connection.
+     * pong, and one that is only late behind a big clip or a file doesn't count against the connection.
      */
     suspend fun probe(timeoutMs: Long = 3_000): Boolean {
         if (!isOpen) return false
@@ -183,15 +211,25 @@ class Session(
             !pong.isCancelled
         } == true
         pendingPong.compareAndSet(pong, null)
-        val ok = isOpen && (answered || lastReceivedAt > startedAt || (writingBigClip && lastWrittenAt > startedAt))
+        val busy = writingBigClip || fileWrittenAt.let { it != null && startedAt - it < WRITE_STALL_MS }
+        val ok = isOpen && (answered || lastReceivedAt > startedAt || (busy && lastWrittenAt >= startedAt))
         if (!ok) close("no pong (stale connection)")
         return ok
     }
 
+    /** Returns at once, so it can be called from any thread. */
     fun close(reason: String? = null) {
         if (!closed.compareAndSet(false, true)) return
-        runCatching { socket.close() }
+        // Hanging up includes a goodbye, which waits for the write in progress. On a dead connection that one is stuck
+        // for many minutes; then there's nobody to say goodbye to. Not in `scope`: that one may be cancelled already.
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                if (writingSince != 0L) socket.setSoLinger(true, 0)
+                socket.close()
+            }
+        }
         outgoing.close()
+        fileData.cancel()
         pinger.cancel()
         pendingPong.getAndSet(null)?.cancel()
         channel.trySend(Event.Closed(reason))
@@ -202,7 +240,6 @@ class Session(
         try {
             while (isOpen) {
                 val frame = Frame.read(input)
-                lastReceivedAt = clock()
                 onFrame()
                 val message = try {
                     SynclikoProtocol.decode(frame)
@@ -228,7 +265,7 @@ class Session(
             is Message.PingMsg -> send(Message.PongMsg(message.ping))
             is Message.PongMsg -> pendingPong.getAndSet(null)?.complete(Unit)
             is Message.AckMsg -> {
-                ackDeadlines.remove(message.ack.id)
+                acks.arrived(message.ack.id)
                 channel.trySend(Event.Received(message))
             }
             is Message.ClipMsg -> reassemble { assembler.begin(message.header, message.data) }
@@ -254,9 +291,32 @@ class Session(
     }
 
     private companion object {
-        const val ACK_TIMEOUT_MS = 15_000L
         const val WRITE_STALL_MS = 30_000L
         /** 50 KB/s: a clip that moves slower than this isn't going to make it anyway. */
         const val SLOWEST_LINK_BYTES_PER_MS = 50
+    }
+}
+
+/** Clips on their way to being acknowledged, and when to give up on the connection for it. */
+internal class AckWatch {
+    private class Deadline(val usual: Long, val last: Long)
+
+    private val deadlines = ConcurrentHashMap<String, Deadline>()
+
+    /** Called once the clip is written, not when it's queued. [transferMs] is how long it may take to get there. */
+    fun expect(id: String, now: Long, transferMs: Int) {
+        val usual = now + TIMEOUT_MS + transferMs
+        deadlines[id] = Deadline(usual, maxOf(usual, now + PATIENCE_MS))
+    }
+
+    fun arrived(id: String) { deadlines.remove(id) }
+
+    /** As long as something keeps coming, the ack is only late (behind a file, on a slow link), up to a point. */
+    fun isOverdue(now: Long, lastReceivedAt: Long): Boolean =
+        deadlines.values.any { now > it.last || (now > it.usual && now - lastReceivedAt > TIMEOUT_MS) }
+
+    private companion object {
+        const val TIMEOUT_MS = 15_000L
+        const val PATIENCE_MS = 120_000L
     }
 }

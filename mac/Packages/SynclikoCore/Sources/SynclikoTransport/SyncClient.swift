@@ -10,17 +10,32 @@ public final class SyncClient: @unchecked Sendable {
     }
 
     public let identity: TLSIdentity
-    public let hello: Hello
     public let queue = DispatchQueue(label: "syncliko.client")
     public private(set) var session: SyncSession?
+    /// Nil if this client takes no files, like Syncliko before 0.5.
+    private let files: FileTransfers?
+    /// Confined to `queue`.
+    private var hello: Hello
+    /// The session on which the server said hello already. Confined to `queue`.
+    private var greeted: UUID?
 
-    public init(identity: TLSIdentity, hello: Hello) {
+    public init(
+        identity: TLSIdentity, hello: Hello, files: FileHandling? = nil, onFile: @escaping @Sendable (FileTransfer) -> Void = { _ in }
+    ) {
         self.identity = identity
         self.hello = hello
+        if let files {
+            self.hello.features = (hello.features ?? []) + [Feature.files]
+            self.files = FileTransfers(queue: queue, handling: files, isPaused: hello.paused == true, onChange: onFile)
+            PartialFile.removeLeftovers(in: files.folder)
+        } else {
+            self.files = nil
+        }
     }
 
     /// Connects to `host:port`, pinning the server certificate to `serverFingerprint`.
     /// In pairing mode the client sends `pairRequest` and the hello exchange starts after the server accepts.
+    /// Files go on where the last connection left them; their messages aren't reported here, except by a client without `files`.
     public func connect(
         host: String,
         port: UInt16,
@@ -36,8 +51,7 @@ public final class SyncClient: @unchecked Sendable {
         )
         let session = SyncSession(connection: connection, queue: queue)
         self.session = session
-        let hello = self.hello
-        session.start { session, event in
+        session.start { [self] session, event in
             switch event {
             case .secured:
                 switch mode {
@@ -48,9 +62,19 @@ public final class SyncClient: @unchecked Sendable {
                 }
             case .pairResult(let result) where result.accepted:
                 session.send(.hello(hello))
-            case .hello:
+            case .hello(let server):
                 // The server is pinned, so once it greets us its clips are trusted.
                 session.authorizeClips()
+                if greeted == session.id {
+                    files?.peerChanged(server)
+                } else {
+                    greeted = session.id
+                    files?.attach(session, peer: server)
+                }
+            case .file(let message):
+                if let files { return files.receive(message, from: session) }
+            case .closed:
+                files?.detach(session)
             default:
                 break
             }
@@ -61,4 +85,15 @@ public final class SyncClient: @unchecked Sendable {
     public func send(_ clip: Clip) { session?.send(clip) }
     public func requestLatest() { session?.send(.requestLatest) }
     public func close() { session?.close(reason: "client closed") }
+
+    public func sendFile(_ file: OutgoingFile) { queue.async { [self] in files?.send(file) } }
+    public func cancelFile(_ id: String) { queue.async { [self] in files?.cancel(id) } }
+
+    public func setPaused(_ paused: Bool) {
+        queue.async { [self] in
+            hello.paused = paused
+            session?.send(.hello(hello))
+            files?.setPaused(paused)
+        }
+    }
 }

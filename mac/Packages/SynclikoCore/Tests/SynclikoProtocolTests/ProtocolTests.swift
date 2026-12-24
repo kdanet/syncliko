@@ -31,8 +31,8 @@ import Testing
     }
 
     @Test func unknownTypeIsReported() {
-        let frame = Frame(rawType: 0x42, header: Data("{}".utf8))
-        #expect(throws: MessageDecodingError.unknownType(0x42)) { try SynclikoProtocol.decode(frame) }
+        let frame = Frame(rawType: 0x55, header: Data("{}".utf8))
+        #expect(throws: MessageDecodingError.unknownType(0x55)) { try SynclikoProtocol.decode(frame) }
     }
 
     @Test func unknownEnumValuesFallBack() throws {
@@ -42,9 +42,22 @@ import Testing
         #expect(try SynclikoProtocol.decode(error) == .error(ProtocolErrorMessage(code: .badFrame, message: "m")))
     }
 
+    @Test func devicesOfAnUnknownPlatformAreWelcome() throws {
+        let hello = Frame(rawType: FrameType.hello.rawValue, header: Data(#"{"appVersion":"1","deviceId":"a","deviceName":"b","platform":"linux","protocolVersion":1}"#.utf8))
+        #expect(try SynclikoProtocol.decode(hello) == .hello(Hello(deviceId: "a", deviceName: "b", platform: .other, appVersion: "1")))
+        let request = Frame(rawType: FrameType.pairRequest.rawValue, header: Data(#"{"deviceId":"a","deviceName":"b","platform":"windows","token":"t"}"#.utf8))
+        #expect(try SynclikoProtocol.decode(request) == .pairRequest(PairRequest(token: "t", deviceId: "a", deviceName: "b", platform: .other)))
+    }
+
+    @Test func unknownCancelReasonStillEndsTheTransfer() throws {
+        let cancel = Frame(rawType: FrameType.fileCancel.rawValue, header: Data(#"{"id":"x","reason":"moonPhase"}"#.utf8))
+        #expect(try SynclikoProtocol.decode(cancel) == .fileCancel(FileCancel(id: "x", reason: .failed)))
+    }
+
     @Test func pausedIsOptionalInHello() throws {
         let hello = Hello(deviceId: "a", deviceName: "b", platform: .macos, appVersion: "1")
-        #expect(!String(decoding: SynclikoProtocol.encode(.hello(hello)).header, as: UTF8.self).contains("paused"))
+        let plain = String(decoding: SynclikoProtocol.encode(.hello(hello)).header, as: UTF8.self)
+        #expect(!plain.contains("paused") && !plain.contains("features"))
         var paused = hello
         paused.paused = true
         #expect(try SynclikoProtocol.decode(SynclikoProtocol.encode(.hello(paused))) == .hello(paused))
@@ -192,5 +205,34 @@ import Testing
             let message = try SynclikoProtocol.decode(frames[0])
             #expect(SynclikoProtocol.encode(message).encoded() == bytes, "\(entry["name"]!)")
         }
+    }
+}
+
+/// The same rule as on Android.
+@Suite struct FileNameTests {
+    @Test(arguments: [
+        ("Отчёт 2026.pdf", "Отчёт 2026.pdf"),
+        ("../../etc/passwd", "etcpasswd"),
+        (#"C:\Temp\a.txt"#, "CTempa.txt"),
+        (".bashrc", "bashrc"),
+        (" . .hidden ", "hidden"),
+        ("a\r\nb\u{0}\u{7F}\u{85}.txt", "ab.txt"),
+        ("archive.tar.gz", "archive.tar.gz"),
+        ("👨‍👩‍👧.jpg", "👨‍👩‍👧.jpg"),
+        ("", "file"),
+        ("...", "file"),
+        (" / ", "file"),
+    ])
+    func safeNames(name: String, expected: String) {
+        #expect(FileName.safe(name) == expected)
+    }
+
+    @Test func longNamesKeepTheirExtension() {
+        #expect(FileName.safe(String(repeating: "a", count: 300) + ".jpeg") == String(repeating: "a", count: 195) + ".jpeg")
+        #expect(FileName.safe(String(repeating: "ы", count: 150) + ".pdf") == String(repeating: "ы", count: 98) + ".pdf")
+        #expect(FileName.safe("x" + String(repeating: "😀", count: 100) + ".png") == "x" + String(repeating: "😀", count: 48) + ".png")
+        // What follows the last dot here is no extension.
+        #expect(FileName.safe("Dr. " + String(repeating: "b", count: 300)) == "Dr. " + String(repeating: "b", count: 196))
+        #expect(FileName.safe(String(repeating: "c", count: 200)) == String(repeating: "c", count: 200))
     }
 }

@@ -10,13 +10,19 @@ import com.syncliko.protocol.Endpoint
 import com.syncliko.protocol.SynclikoProtocol
 import com.syncliko.transport.HostPort
 import java.net.Inet4Address
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * Finds the paired Mac via Bonjour (`_syncliko._tcp`) and remembers its latest address.
- * Runs only while disconnected to save battery.
+ * Finds paired Macs via Bonjour (`_syncliko._tcp`) and remembers their latest addresses.
+ * Runs only while one is missing to save battery.
  */
-class NsdDiscovery(context: Context, private val macDeviceId: () -> String?) {
+class NsdDiscovery(
+    context: Context,
+    /** Whether a Mac with this id is one of ours. */
+    private val isWanted: (String) -> Boolean,
+    private val onFound: (macId: String) -> Unit,
+) {
     private val nsd = context.getSystemService(NsdManager::class.java)
     private val executor = Executors.newSingleThreadExecutor()
     private var listener: NsdManager.DiscoveryListener? = null
@@ -26,10 +32,9 @@ class NsdDiscovery(context: Context, private val macDeviceId: () -> String?) {
     private val queue = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
 
-    @Volatile var latest: HostPort? = null
-        private set
+    private val addresses = ConcurrentHashMap<String, HostPort>()
 
-    var onFound: (() -> Unit)? = null
+    fun address(macId: String): HostPort? = addresses[macId]
 
     @Synchronized
     fun start() {
@@ -61,9 +66,13 @@ class NsdDiscovery(context: Context, private val macDeviceId: () -> String?) {
         }
     }
 
-    /** The paired Mac changed: the address found belongs to the old one. */
-    fun forget() {
-        latest = null
+    fun forget(macId: String) {
+        addresses.remove(macId)
+    }
+
+    /** Another Mac has this address now. */
+    fun forget(macId: String, address: HostPort) {
+        addresses.computeIfPresent(macId) { _, known -> known.takeUnless { it.host == address.host && it.port == address.port } }
     }
 
     @Synchronized
@@ -121,18 +130,17 @@ class NsdDiscovery(context: Context, private val macDeviceId: () -> String?) {
     }
 
     private fun accept(info: NsdServiceInfo) {
-        val id = info.attributes["id"]?.decodeToString()
-        if (id == null || id != macDeviceId()) return
+        val id = info.attributes["id"]?.decodeToString() ?: return
+        if (!isWanted(id)) return
         val address = if (Build.VERSION.SDK_INT >= 34) {
             info.hostAddresses.firstOrNull { it is Inet4Address } ?: info.hostAddresses.firstOrNull()
         } else {
             @Suppress("DEPRECATION") info.host
         } ?: return
         val found = HostPort(address.hostAddress ?: return, info.port, Endpoint.Kind.BONJOUR)
-        if (found != latest) Log.i(TAG, "found Mac at $found")
-        latest = found
+        if (addresses.put(id, found) != found) Log.i(TAG, "found $id at $found")
         // Also at the address we knew: the Mac just announced itself, so it's back.
-        onFound?.invoke()
+        onFound(id)
     }
 
     private companion object {

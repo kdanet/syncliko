@@ -4,6 +4,36 @@ Each release on [GitHub Releases](https://github.com/kdanet/syncliko/releases) c
 `Syncliko.apk` (Android) and `SHA256SUMS`. `scripts/release.sh` takes the release notes from the matching section
 below.
 
+## 0.5.0 — 2026-12-24
+
+**Both apps**
+
+- Files of any type and size, both ways. They go only when you send them, and land in Downloads. A transfer goes on where it
+  stopped after a lost connection, can be cancelled on either side, and is checked with SHA-256 at the end. Copying text
+  stays quick while a big file is on its way. Both devices need 0.5.
+- A new Files section above Recent shows progress and the last files.
+
+**Mac**
+
+- Quick paste: press ⌃⌥V in any app, pick a clip with the arrow keys, ⌘1–⌘9 or a click, or type to search, and it's
+  pasted where you were typing. The first time it's only copied, and Syncliko offers to set up the permission that macOS
+  wants for pasting; without it you press ⌘V yourself. The shortcut can be changed or turned off in Settings → General.
+- Recent also keeps what you copy while your phone is away, as long as the shortcut is on. Before, it kept only what was
+  sent.
+- Send files with Send Files… in the menu, with Send with Syncliko in Finder's menu (under Services or Quick Actions), or
+  by dropping them on the menu bar icon. Folders are sent as a zip.
+- From now on, a Mac set up with Migration Assistant from one that has 0.5 gets an identity of its own. Before, both
+  answered as the same Mac.
+
+**Android**
+
+- Several Macs. Adding a Mac no longer replaces the one before: a copy on the phone goes to all of them, and a copy on any
+  of them goes to the phone. What you copy on one Mac isn't passed on to the others. Each can be switched off in Settings.
+- Send files with Share → Syncliko from any app, or with the Send files button. Received files are in Downloads/Syncliko.
+  Sharing a single image up to 20 MB still puts it on the Mac's clipboard; the button always sends files.
+- When the Mac had removed the phone and was showing a pairing code, the phone only said it couldn't reach the Mac. Now it
+  says that they need to be paired again.
+
 ## 0.4.0 — 2026-12-23
 
 **Both apps**

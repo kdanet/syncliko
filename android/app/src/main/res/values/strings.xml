@@ -24,7 +24,11 @@
     <string name="pair_error_rejected">Pairing was declined on the Mac.</string>
     <string name="pair_error_certificate">The Mac’s certificate doesn’t match the QR code. Open a new code on the Mac and try again.</string>
     <string name="pair_error_unreachable">Can’t reach the Mac. Make sure both devices are on the same Wi-Fi or connected through Tailscale.</string>
+    <string name="pair_error_key">Android can’t read this phone’s security key at the moment. Try again in a minute.</string>
     <string name="pair_error_expired">The code has expired or was already used. Open a new code on the Mac.</string>
+    <string name="add_mac">Add a Mac</string>
+    <string name="add_mac_body">Everything you copy on this phone will also go to it.</string>
+    <string name="pair_again_title">Pair with %1$s again</string>
     <string name="action_back">Back</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_allow">Allow</string>
@@ -48,7 +52,25 @@
     <string name="problem_identity_body">The Mac’s certificate changed, for example after a reinstall. Pair again to trust it.</string>
     <string name="problem_key_title">This phone’s security key stopped working</string>
     <string name="problem_key_body">Android can no longer read it, for example after a system update. Pair again to make a new one.</string>
+    <string name="problem_key_body_many">Android can no longer read it, for example after a system update. Pair with one of your Macs again to make a new one, and then with the others.</string>
+    <string name="problem_newkey_body">This phone has a new security key, so every Mac has to be paired with it once more.</string>
     <string name="action_pair_again">Pair again</string>
+
+    <!-- Several Macs -->
+    <plurals name="macs">
+        <item quantity="one">%1$d Mac</item>
+        <item quantity="other">%1$d Macs</item>
+    </plurals>
+    <string name="mac_via_wifi">Same Wi-Fi</string>
+    <string name="mac_via_tailscale">Via Tailscale</string>
+    <string name="mac_paused">Paused there</string>
+    <string name="mac_away">Not nearby</string>
+    <string name="mac_needs_pairing">Needs to be paired again</string>
+    <string name="mac_off">Syncing is off</string>
+    <string name="status_none_nearby">No Mac nearby</string>
+    <string name="status_offline_hint_many">Are your Macs awake and on the same Wi-Fi or Tailscale?</string>
+    <string name="status_all_off">Syncing is off for all Macs</string>
+    <string name="status_off">Syncing with %1$s is off</string>
 
     <!-- Home: automatic sending -->
     <string name="auto_title">Automatic sending</string>
@@ -64,7 +86,7 @@
     <string name="how_select">Select text → “Send to Mac”</string>
     <string name="how_select_sub">In the menu over selected text</string>
     <string name="how_share">Share → Syncliko</string>
-    <string name="how_share_sub">Links and images from any app</string>
+    <string name="how_share_sub">Links, images and files from any app</string>
     <string name="how_tile">Quick Settings tile</string>
     <string name="how_tile_sub">One tap sends what you copied</string>
     <string name="how_add_tile">Add tile</string>
@@ -87,6 +109,8 @@
     <string name="history_clear">Clear</string>
     <string name="history_from_mac">From Mac</string>
     <string name="history_to_mac">To Mac</string>
+    <string name="history_from">From %1$s</string>
+    <string name="history_to">To %1$s</string>
     <string name="history_image">Image · %1$s</string>
     <string name="history_copied">Copied to clipboard</string>
     <string name="history_delete">Delete</string>
@@ -94,7 +118,14 @@
 
     <!-- Send results -->
     <string name="send_sent">Sent to %1$s</string>
-    <string name="send_queued">%1$s is offline. It gets this if it reconnects within 2 minutes</string>
+    <plurals name="send_sent_some">
+        <item quantity="one">Sent to %1$s. %2$s gets it if it connects within 2 minutes</item>
+        <item quantity="other">Sent to %1$s. %2$s get it if they connect within 2 minutes</item>
+    </plurals>
+    <plurals name="send_queued">
+        <item quantity="one">%1$s is offline. It gets this if it reconnects within 2 minutes</item>
+        <item quantity="other">%1$s are offline. They get this if they reconnect within 2 minutes</item>
+    </plurals>
     <string name="send_nothing">Clipboard is empty</string>
     <string name="send_duplicate">Already on %1$s</string>
     <string name="send_paused">Syncing is paused</string>
@@ -131,19 +162,20 @@
     <string name="sec_appearance">Appearance</string>
     <string name="dynamic_color">Wallpaper colors</string>
     <string name="dynamic_color_sub">Use Material You colors instead of Syncliko’s palette</string>
-    <string name="sec_connection">Connection</string>
-    <string name="conn_mac">Mac</string>
+    <string name="sec_macs">Macs</string>
     <string name="conn_addresses">Addresses</string>
     <string name="conn_phone">This phone</string>
+    <string name="conn_name">Name</string>
     <string name="conn_fingerprint">Fingerprint</string>
     <string name="conn_reconnect">Reconnect now</string>
     <string name="unpair">Unpair %1$s</string>
     <string name="unpair_title">Unpair %1$s?</string>
     <string name="unpair_body">Clipboard sync stops until you scan a new code. Also remove this phone in Syncliko’s settings on the Mac.</string>
+    <string name="unpair_body_one">Copies no longer go between this phone and %1$s. Also remove this phone in Syncliko’s settings there.</string>
     <string name="action_unpair">Unpair</string>
     <string name="sec_about">About</string>
     <string name="about_version">Version %1$s</string>
-    <string name="about_privacy">Clips travel only between your devices, end-to-end encrypted with TLS 1.3. No servers, no accounts.</string>
+    <string name="about_privacy">Clips and files travel only between your devices, end-to-end encrypted with TLS 1.3. No servers, no accounts.</string>
 
     <!-- Notification / tile -->
     <string name="notif_channel">Clipboard sync</string>
@@ -158,14 +190,17 @@
     <string name="notif_problem">Pair again in Syncliko</string>
     <string name="tile_not_paired">Not paired</string>
     <string name="tile_offline">Offline</string>
+    <string name="tile_off">Off</string>
     <string name="action_pause">Pause</string>
     <string name="action_pair">Pair</string>
     <string name="action_finish_setup">Finish setup</string>
     <string name="pair_try_again">Try again</string>
     <string name="notif_pro_pending">Open Syncliko to resume automatic sending</string>
-    <string name="send_too_large">Too large to send (max 20 MB)</string>
+    <string name="send_too_large">Too large for the clipboard (max 20 MB). Send it as a file</string>
     <string name="invite_title">Pair with %1$s?</string>
     <string name="invite_body">A pairing link was opened. Continue only if you just showed the pairing code on your own Mac.</string>
+    <string name="invite_title_again">Pair with %1$s again?</string>
+    <string name="invite_also">Everything you copy on this phone will also go to %1$s.</string>
     <string name="invite_replace">This replaces %1$s.</string>
     <string name="invite_fingerprint">Mac fingerprint: %1$s</string>
     <string name="status_offline_hint">Is the Mac awake and on the same Wi-Fi or Tailscale?</string>
@@ -180,7 +215,6 @@
     <string name="a11y_step_enable">Accessibility → Installed apps → Syncliko automatic sending → On</string>
     <string name="a11y_stalled">Android stopped the service. Turn it off and on again in Accessibility settings.</string>
     <string name="toast_note">Android shows “Syncliko pasted from your clipboard” each time a copy is sent. That’s expected.</string>
-    <string name="conn_status">Status</string>
     <string name="history_more">More</string>
     <string name="notif_setting">Status notification</string>
     <string name="notif_setting_sub">Android requires it for background work, but you can hide it. Syncing keeps working; Syncliko then shows up only under Active apps in Quick Settings.</string>
@@ -193,12 +227,13 @@
     <string name="pair_error_not_confirmed">Nobody confirmed on the Mac in time. Open a new code and try again.</string>
     <string name="pair_error_lost">The connection to the Mac was lost. Try again.</string>
     <!-- What happened to a copy -->
-    <string name="send_unsupported">Only text and images can be sent</string>
+    <string name="send_unsupported">Only text and images can be sent from the clipboard</string>
+    <string name="share_nothing">Syncliko can’t send this</string>
     <string name="send_not_paired">Pair Syncliko with your Mac first</string>
+    <string name="send_all_off">Syncing is off for all Macs. Switch one on in Syncliko</string>
     <string name="send_paused_on_mac">Not sent: syncing is paused on %1$s</string>
     <string name="status_paused_on_mac">Paused on %1$s</string>
     <string name="status_paused_on_mac_body">Resume syncing in Syncliko on the Mac</string>
-    <string name="status_pair_again_hint">Pair again to reconnect</string>
     <!-- Recent -->
     <string name="history_pinned">Pinned</string>
     <string name="history_pin">Pin</string>
@@ -227,6 +262,59 @@
     <string name="setup_notifications_sub_hosted">So Syncliko can tell you when the Mac needs pairing again</string>
     <string name="action_dismiss">Not now</string>
     <string name="history_waiting">Waiting for the Mac</string>
+    <string name="history_waiting_many">Waiting for your Macs</string>
     <string name="history_open_failed">No app here can open this link</string>
     <string name="pair_error_already_known">The Mac still has this phone in its list. Remove it there (Settings → Devices), or update Syncliko on the Mac, and try again.</string>
+    <!-- Files -->
+    <string name="files_title">Files</string>
+    <string name="files_channel_desc">Files on their way, the ones that have arrived, and those that couldn’t be sent</string>
+    <string name="action_send_files">Send files</string>
+    <string name="action_cancel_all">Cancel all</string>
+    <string name="files_which_mac">Send to which Mac?</string>
+    <string name="files_update_there">Update Syncliko there first</string>
+    <plurals name="files_preparing">
+        <item quantity="one">Preparing %1$d file…</item>
+        <item quantity="other">Preparing %1$d files…</item>
+    </plurals>
+    <string name="files_sending">Sending to %1$s · Downloads</string>
+    <plurals name="files_waiting">
+        <item quantity="one">Waiting for %1$s. It gets the file as soon as it connects</item>
+        <item quantity="other">Waiting for %1$s. It gets the files as soon as it connects</item>
+    </plurals>
+    <string name="files_paused_here">Syncing is paused. %1$s gets this once you resume it</string>
+    <string name="files_paused_there">Syncing is paused on %1$s. It gets this once syncing is resumed there</string>
+    <plurals name="files_unreadable">
+        <item quantity="one">%1$d file couldn’t be read</item>
+        <item quantity="other">%1$d files couldn’t be read</item>
+    </plurals>
+    <string name="files_no_space_here">Not enough space on this phone</string>
+    <string name="files_update_mac">Update Syncliko on %1$s to send files to it</string>
+    <string name="files_pair_first">Pair with %1$s again first</string>
+    <string name="files_allow_notifications">Hear about files that arrive</string>
+    <string name="files_allow_notifications_sub">Notifications are off for Syncliko</string>
+    <string name="file_waiting">Waiting for %1$s</string>
+    <string name="file_waiting_turn">Waiting its turn</string>
+    <string name="file_waiting_resume">Waiting until you resume syncing</string>
+    <string name="file_progress">%1$s of %2$s</string>
+    <string name="file_cancel">Cancel %1$s</string>
+    <string name="file_cancelled">Cancelled on %1$s</string>
+    <string name="file_no_space_there">Not enough space on %1$s</string>
+    <string name="file_changed">The file changed while it was being sent</string>
+    <string name="file_unreadable">The file couldn’t be read</string>
+    <string name="file_failed_sending">Something went wrong. Send it again</string>
+    <string name="file_failed_receiving">Something went wrong. Send it again from the Mac</string>
+    <string name="file_interrupted">Interrupted because Syncliko was closed</string>
+    <string name="file_share">Share</string>
+    <string name="file_remove">Remove from this list</string>
+    <string name="file_gone">This file was moved or deleted</string>
+    <string name="file_no_app">No app here can open this file</string>
+    <string name="notif_file_received">From %1$s · Downloads/Syncliko</string>
+    <string name="notif_file_not_sent">Couldn’t send %1$s</string>
+    <string name="notif_file_not_received">Couldn’t receive %1$s</string>
+    <string name="notif_file_sending">Sending %1$s to %2$s</string>
+    <string name="notif_file_receiving">Receiving %1$s from %2$s</string>
+    <plurals name="notif_files_more">
+        <item quantity="one">%1$d more</item>
+        <item quantity="other">%1$d more</item>
+    </plurals>
 </resources>

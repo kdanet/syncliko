@@ -115,7 +115,7 @@ class KeystoreIdentityTest {
     fun pairingKeepsAKeyThatWorks() {
         val paired = pairedPhone()
         val identity = identity()
-        identity.replaceIfBroken()
+        assertFalse(identity.replaceIfBroken())
         assertArrayEquals(paired, identity.fingerprint)
         assertEquals(0, pauses)
     }
@@ -125,7 +125,7 @@ class KeystoreIdentityTest {
         val paired = pairedPhone()
         val identity = identity()
         vault.failingReads = 2
-        identity.replaceIfBroken()
+        assertFalse(identity.replaceIfBroken())
         assertArrayEquals(paired, identity.fingerprint)
         assertEquals(2, pauses)
         assertEquals(1, vault.made)
@@ -145,7 +145,7 @@ class KeystoreIdentityTest {
         val identity = identity()
         val old = identity.fingerprint
         breakIt()
-        identity.replaceIfBroken()
+        assertTrue(identity.replaceIfBroken())
         assertFalse(old.contentEquals(identity.fingerprint))
         assertEquals(vault.pair?.private, identity.privateKey)
         assertArrayEquals("after a restart", identity.fingerprint, identity().fingerprint)

@@ -3,7 +3,7 @@ import SwiftUI
 import SynclikoProtocol
 
 /// Content of the menu bar popover, laid out like the system's own menu bar panels (Wi-Fi, Bluetooth):
-/// a header with the on/off switch, the paired devices, recent clips, and menu-style actions.
+/// a header with the on/off switch, the paired devices, files, recent clips, and menu-style actions.
 struct MenuView: View {
     @Environment(AppModel.self) private var model
 
@@ -18,7 +18,9 @@ struct MenuView: View {
                 emptyState
             } else {
                 devicesSection
-                RecentClips()
+                FilesSection()
+                // With files above it, a long list would make the menu too tall for a small screen.
+                RecentClips(menuHeight: model.files.items.isEmpty ? 330 : 240)
             }
             Divider().padding(.horizontal, 14).padding(.top, 6)
             footer.padding(6)
@@ -64,12 +66,21 @@ struct MenuView: View {
     @ViewBuilder private var notices: some View {
         let failed: Bool = { if case .failed = model.status { true } else { false } }()
         let update = model.updates.isPostponed ? nil : model.updates.available
-        if model.pendingPairing != nil || failed || model.pasteboardAccess != .alwaysAllow || update != nil {
+        if model.pendingPairing != nil || failed || model.isFromAnotherMac || model.pasteboardAccess != .alwaysAllow || update != nil {
             VStack(spacing: 8) {
                 if let candidate = model.pendingPairing {
                     PairingRequestCard(name: candidate.request.deviceName, code: candidate.code)
                 }
                 if failed { failureNotice }
+                if model.isFromAnotherMac {
+                    NoticeCard(
+                        icon: "laptopcomputer.and.arrow.down",
+                        tint: .accentColor,
+                        title: "This Mac was set up from another one",
+                        message: "Two Macs can’t share one Syncliko key, so this one got its own. Add your phone again.",
+                        action: nil
+                    )
+                }
                 if let update {
                     NoticeCard(
                         icon: "arrow.down.circle.fill",
@@ -157,6 +168,10 @@ struct MenuView: View {
     private var footer: some View {
         VStack(spacing: 0) {
             if !model.devices.isEmpty {
+                MenuActionRow(title: "Send Files…", systemImage: "paperplane") {
+                    closeMenu()
+                    FileSender.shared.chooseFiles()
+                }
                 MenuActionRow(title: "Add Device…", systemImage: "plus") { showPairing() }
             }
             MenuActionRow(title: "Settings…", systemImage: "gearshape", shortcut: "⌘,") {
@@ -208,7 +223,7 @@ private struct DeviceRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.device.name).font(.callout).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(state.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
@@ -217,19 +232,6 @@ private struct DeviceRow: View {
         .animation(.smooth, value: state.online)
         .accessibilityElement(children: .combine)
         .help(state.online ? "" : String(localized: "Phones disconnect while their screen is off. If this one is on, check that it’s on the same Wi-Fi or Tailscale and that Syncliko there doesn’t ask to pair again."))
-    }
-
-    private var subtitle: String {
-        guard state.online else {
-            // Phones close the connection while their screen is off and reconnect when it turns on. One that
-            // hasn't been here for a day has some other reason.
-            if let seen = state.device.lastSeen, Date().timeIntervalSince(seen) > 24 * 3600 {
-                return String(localized: "Last connected \(seen.formatted(.relative(presentation: .named)))")
-            }
-            return String(localized: "Connects when its screen is on")
-        }
-        if state.paused { return String(localized: "Syncing is paused on this device") }
-        return state.route == .tailscale ? String(localized: "Connected · Tailscale") : String(localized: "Connected · Wi-Fi")
     }
 }
 

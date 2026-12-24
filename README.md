@@ -1,6 +1,7 @@
 # Syncliko
 
-Universal-Clipboard-style sync between Android and macOS over the local network or Tailscale.
+Universal-Clipboard-style sync between Android and macOS over the local network or Tailscale, plus files of any type
+both ways. One Mac can have several phones, and one phone several Macs.
 Fully native: Swift/SwiftUI on the Mac, Kotlin/Compose on Android. Website: https://kdanet.github.io/syncliko/
 
 ## Install
@@ -46,6 +47,8 @@ Or open `android/` in Android Studio.
 - **Pairing:** scan the Mac's QR in the app, or with the Samsung camera (the `syncliko://pair` link opens the app).
   For the emulator: `adb shell "am start -a android.intent.action.VIEW -d '<invite url>'"`.
 - **Mac → phone** works in the background through a `connectedDevice` foreground service.
+- **Several Macs:** every switched-on Mac is connected at once, each through its own `MacLink`. A copy on the phone goes to
+  all of them, a copy on a Mac only to the phone: what you copy at work doesn't turn up at home.
 - **Android 17:** the app asks for `ACCESS_LOCAL_NETWORK` before pairing. Without it Android blocks LAN access, and every
   Bonjour discovery opens a system device picker, so discovery runs only when the permission is granted.
 
@@ -77,6 +80,19 @@ Known platform behavior:
 Diagnostics: `adb shell setprop log.tag.SynclikoA11y DEBUG` logs accessibility signals;
 `adb logcat -s SynclikoCapture SynclikoFocus SynclikoLogcat` shows every capture.
 
+### Files
+
+Files go only when you send them, like with AirDrop, and never touch the clipboard ([`PROTOCOL.md`](PROTOCOL.md) §7).
+
+- Share → Syncliko takes anything. Text and a single image up to 20 MB go to the Mac's clipboard as before, the rest goes
+  as files. "Send files" on the Home screen opens the system picker, and always sends files. With several Macs it asks
+  which one.
+- Received files go to `Download/Syncliko` through MediaStore, and are invisible to other apps until they are complete.
+- While files are moving, a wake lock and the foreground service keep the connection up with the screen off, also when the
+  accessibility service hosts sync.
+- After a lost connection a transfer goes on where it stopped, as long as both apps keep running. After a restart it's
+  shown as interrupted: Android's permission to read a shared file ends with the share.
+
 ### Testing on the emulator
 
 - `android/tools/copier` is a small "third-party app" for tests: `adb shell am broadcast -n com.syncliko.testcopier/.CopyReceiver --es text "…"`
@@ -94,8 +110,7 @@ Interop test of the Kotlin client against the Swift server:
 
 - **Pairing:** a QR code carries the Mac's certificate fingerprint and a single-use token (5 min). Both devices show
   the same 6-digit code derived from both fingerprints, and the user compares them before clicking Pair on the Mac.
-  `syncliko://pair` links opened from outside the app (browser, camera) always ask for confirmation, and warn when
-  they would replace the current Mac.
+  `syncliko://pair` links opened from outside the app (browser, camera) always ask for confirmation.
 - **Server limits (Mac):** clip frames are ignored until a peer is authenticated. One partial clip per
   connection, and sizes are validated. Connections time out at 10 s without TLS and 15 s without hello/pairRequest.
   At most 16 sessions, 4 of them unauthenticated; the oldest one without TLS makes room for a new one, so idle
@@ -104,7 +119,10 @@ Interop test of the Kotlin client against the Swift server:
   the other side was offline is delivered on reconnect if it is younger than 2 minutes (both directions). If both
   sides copied something meanwhile, the newer copy wins on both. A clip that was delivered is never sent again by
   itself: not after a reconnect, and not by opening the app.
-- **Pause** is told to the other side, which then says "paused" instead of "sent".
+- **Files** are taken only from paired devices, one at a time per direction. A receiver makes the name safe itself, checks
+  the free space before and the SHA-256 after, and shows the file only once it's complete. On the Mac they are marked as
+  downloaded, so Gatekeeper looks at them. Clips always go ahead of a file.
+- **Pause** is told to the other side, which then says "paused" instead of "sent". Files that haven't begun wait, too.
 - **Staying alive on Android:**
   - a `connectedDevice` foreground service;
   - a WorkManager watchdog every 15 min;
@@ -114,12 +132,13 @@ Interop test of the Kotlin client against the Swift server:
   - a short wake lock while data arrives.
 
   **Screen off = no connection.** 30 s after the screen turns off the phone closes the connection and stops
-  Bonjour discovery: no keepalives, no reconnect attempts and no multicast while it sleeps. When the screen
+  Bonjour discovery: no keepalives, no reconnect attempts and no multicast while it sleeps (a file on its way is finished
+  first). When the screen
   turns on, even on the lock screen, it reconnects in about 0.2 s and fetches what was copied on the Mac in
   the last 2 minutes, so the clip is already there when you unlock.
   Measured on a Galaxy Z Fold 8: 0.07 mAh over 3 h 40 min of screen-off time, before this change.
 
-  **No notification while the accessibility service is on.** The system binds an enabled accessibility
+  **No notification while the accessibility service is on**, except while files are moving. The system binds an enabled accessibility
   service with `BIND_FOREGROUND_SERVICE_WHILE_AWAKE`, so the process stays at foreground priority while the
   screen is on. That is exactly when the connection is needed. In that case the accessibility service hosts
   sync, and `SyncService` (with its notification) stops. If the service is turned off or One UI puts it to
@@ -127,7 +146,8 @@ Interop test of the Kotlin client against the Swift server:
   a regular notification.
 
   In foreground-service mode (Pro-only or manual) the notification can still be hidden: Settings → Status
-  notification → Hide opens the channel settings. If the user swipes it away (Android 14+), it isn't re-posted.
+  notification → Hide opens the channel settings. If the user swipes it away (Android 14+), it isn't
+  re-posted until the next file.
 
   The setup card guides the user through notifications, Unrestricted battery, Samsung "Never sleeping apps",
   vendor autostart screens (Xiaomi/HyperOS, Huawei/Honor, Oppo/OnePlus/Realme, Vivo) and Android 17's local
@@ -138,7 +158,8 @@ Interop test of the Kotlin client against the Swift server:
     `sensitive` flag, and the receiving side sets the same mark on its clipboard. Nothing is filtered, but Recent
     shows such copies as "Password or code" until you reveal them (can be turned off in Settings).
   - On the Mac the history folder is readable only by you. Settings → General → Keep in Recent turns history off.
-  - The Mac reads the pasteboard only when a phone can receive it.
+  - The Mac reads the pasteboard only when a phone can receive the copy, or to keep it in Recent for quick paste. The
+    latter needs the shortcut to be on, Recent not to be off, a paired device and clipboard access set to Always Allow.
   - Pairing data is excluded from backups and device-to-device transfer.
 
 ## Mac
@@ -171,6 +192,19 @@ On first use:
   copy. The menu shows a warning card until this is set.
 - Allow **Local Network** access when macOS asks.
 
+### Quick paste
+
+⌃⌥V (Settings → General) opens Recent in a panel over any app, which keeps its focus. The panel is a non-activating
+`NSPanel`, the shortcut a Carbon hot key, so neither needs a permission. Pasting does: Syncliko posts ⌘V to the app in
+front if it's allowed to under Privacy & Security → Accessibility ("Device Control and Data Access" on macOS 27.0 to
+27.2, "System & App Protection Override" since 27.3, where it's given per app), and otherwise only copies the clip. The default shortcut is off while VoiceOver runs, because ⌃⌥ are its keys.
+
+### Files
+
+Send Files… in the menu, "Send with Syncliko" in Finder (an `NSServices` entry), or a drop on the menu bar icon. Folders are
+zipped first. Received files go to Downloads, or to `~/Library/Application Support/Syncliko/Received` if that can't be
+written to.
+
 ### Tests
 
 ```bash
@@ -178,8 +212,8 @@ cd mac/Packages/SynclikoCore && swift test
 ```
 
 This covers framing, chunking, pairing URLs, the shared vectors, and real mutual TLS on localhost (pairing, pairing again,
-both directions, 20 MB images, pausing, idle connections, keeping the port, rejection of unknown devices, wrong pins and
-bad tokens).
+both directions, 20 MB images, files with everything that can go wrong on the way, pausing, idle connections, keeping the
+port, rejection of unknown devices, wrong pins and bad tokens).
 After a protocol change, regenerate the vectors with `SYNCLIKO_WRITE_VECTORS=1 swift test`.
 
 ### `syncliko-probe` — a fake phone
@@ -192,10 +226,14 @@ swift run syncliko-probe serve                                         # a fake 
 ```
 
 Lines typed on stdin are sent as clips, and received clips are printed with their latency. A line like `@60 text` is sent
-as if it was copied 60 seconds ago, to test which of two copies wins. `SYNCLIKO_PROBE_NAME` names the fake phone.
+as if it was copied 60 seconds ago, to test which of two copies wins. `/file <path>` sends a file; received ones are saved
+in `~/.syncliko-probe/received` and printed with their SHA-256. `--old` acts like 0.4, which knows no files.
+`SYNCLIKO_PROBE_NAME` names the fake phone.
 A Debug build is a separate app (`com.syncliko.mac.debug`): its settings, history, key and port (47824) are its own, so it
 can run next to the installed Syncliko. With `-SynclikoPasteboard <name>` it syncs a named pasteboard instead of the real
-clipboard and doesn't announce itself over Bonjour, which is what end-to-end tests should use.
+clipboard and doesn't announce itself over Bonjour, which is what end-to-end tests should use. `-SynclikoReceiveFolder
+<path>` puts received files there instead of Downloads, and `-SynclikoSendFile <path>` sends a file to the first device
+that connects.
 
 Debug builds of the app accept `--args -SynclikoAutoPair YES -SynclikoAutoAcceptPairing YES`. The app then opens a
 pairing window on launch, logs the invite URL (`/usr/bin/log show --predicate 'subsystem == "com.syncliko.mac"'`)

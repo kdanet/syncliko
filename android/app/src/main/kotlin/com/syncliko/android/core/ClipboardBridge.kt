@@ -8,6 +8,9 @@ import android.net.Uri
 import android.os.PersistableBundle
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.syncliko.android.files.imageType
+import com.syncliko.android.files.isClipImage
+import com.syncliko.android.files.nameAndSize
 import com.syncliko.protocol.Clip
 import com.syncliko.protocol.ClipKind
 import com.syncliko.protocol.SynclikoProtocol
@@ -110,10 +113,7 @@ class ClipboardBridge(private val context: Context, private val deviceId: String
 
     /** @param typeHint the type an app declared when sharing, for providers that don't know better. */
     fun readImage(uri: Uri, sensitive: Boolean = false, copiedAt: Long = System.currentTimeMillis(), typeHint: String? = null): ClipContent {
-        val declared = mimeOf(uri)
-        val mime = declared?.takeIf { it.startsWith("image/") }
-            ?: typeHint?.takeIf { it.startsWith("image/") && (declared == null || declared == "application/octet-stream") }
-            ?: return ClipContent.Unsupported
+        val mime = imageType(mimeOf(uri), typeHint) ?: return ClipContent.Unsupported
         return readBytes(uri) { bytes ->
             // "image/*" is a wish, not a type; the bytes know better.
             val type = if (mime.endsWith("*")) sniffImage(bytes) ?: return@readBytes ClipContent.Unsupported else mime
@@ -122,12 +122,19 @@ class ClipboardBridge(private val context: Context, private val deviceId: String
         }
     }
 
+    /** For something shared to Syncliko: [ClipContent.Ready] only if it's an image that fits, and not one that should go as a file. */
+    fun readSharedImage(uri: Uri, typeHint: String?): ClipContent {
+        if (!isClipImage(mimeOf(uri), typeHint, context.contentResolver.nameAndSize(uri).second)) return ClipContent.Unsupported
+        return readImage(uri, typeHint = typeHint)
+    }
+
     fun readTextFile(uri: Uri, sensitive: Boolean = false, copiedAt: Long = System.currentTimeMillis()): ClipContent {
         if (mimeOf(uri)?.startsWith("text/") != true) return ClipContent.Unsupported
         return readBytes(uri) { textClip(it.decodeToString(), sensitive, copiedAt) }
     }
 
-    private fun mimeOf(uri: Uri): String? = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+    /** Asks the app it's from, so not on the main thread. */
+    fun mimeOf(uri: Uri): String? = runCatching { context.contentResolver.getType(uri) }.getOrNull()
 
     private fun readBytes(uri: Uri, convert: (ByteArray) -> ClipContent): ClipContent = runCatching {
         val bytes = context.contentResolver.openInputStream(uri)?.use(::readLimited) ?: return ClipContent.Unsupported

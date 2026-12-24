@@ -28,13 +28,13 @@ Every message is one frame. All integers are big-endian.
 - Fixed prefix is 9 bytes.
 - `headerLength` ≤ 65 536. `payloadLength` ≤ 1 048 576. A larger value is a protocol error and closes the connection.
 - The header is a JSON object. Encoders SHOULD emit sorted keys without whitespace. Decoders MUST ignore unknown keys and MUST reject unknown frame types with an `error` frame (and keep the connection open).
-- Unknown values of an endpoint's `kind` and of an error's `code` MUST NOT make the frame undecodable: treat them as `lan` and `badFrame`.
+- Unknown values of a device's `platform`, an endpoint's `kind` and an error's `code` MUST NOT make the frame undecodable: treat them as `other`, `lan` and `badFrame`.
 
 ## 3. Messages
 
 | Type | Name | Direction | Header | Payload |
 |---|---|---|---|---|
-| `0x01` | `hello` | both, first frame | `protocolVersion`, `deviceId`, `deviceName`, `platform` (`macos`\|`android`), `appVersion`, `paused?` (bool) | — |
+| `0x01` | `hello` | both, first frame | `protocolVersion`, `deviceId`, `deviceName`, `platform` (`macos`\|`android`), `appVersion`, `paused?` (bool), `features?` (list of strings) | — |
 | `0x02` | `pairRequest` | client → server | `token`, `deviceId`, `deviceName`, `platform` | — |
 | `0x03` | `pairResult` | server → client | `accepted` (bool), `deviceId`, `deviceName`, `reason?` | — |
 | `0x10` | `clip` | both | see §4 | first chunk of content |
@@ -44,6 +44,13 @@ Every message is one frame. All integers are big-endian.
 | `0x21` | `pong` | both | `t` (echoed) | — |
 | `0x30` | `requestLatest` | both | — | — |
 | `0x31` | `endpoints` | server → client | `endpoints`: `[{host, port, kind}]`, kind ∈ `lan`\|`tailscale`\|`bonjour` | — |
+| `0x40` | `fileOffer` | sender → receiver | `id`, `name`, `mime`, `size?` | — |
+| `0x41` | `fileAccept` | receiver → sender | `id`, `offset` | — |
+| `0x42` | `fileChunk` | sender → receiver | `id`, `offset` | the file's bytes from `offset` |
+| `0x43` | `fileEnd` | sender → receiver | `id`, `size`, `sha256` | — |
+| `0x44` | `fileProgress` | receiver → sender | `id`, `offset` | — |
+| `0x45` | `fileDone` | receiver → sender | `id` | — |
+| `0x46` | `fileCancel` | both | `id`, `reason` | — |
 | `0x7F` | `error` | both | `code`, `message` | — |
 
 ### Session flow
@@ -80,7 +87,7 @@ Every message is one frame. All integers are big-endian.
 ### Echo suppression
 
 - Each side keeps the `sha256` of the last clip it **received**. When the local clipboard changes and the new content's hash equals it, the change is not sent.
-- A receiver ignores a clip whose `id` it already received (a clip is sent again if its `ack` got lost).
+- A receiver ignores a clip whose `id` it already received (a clip is sent again if its `ack` got lost), and one whose `origin` is itself.
 - macOS additionally tags pasteboard items it writes with type `com.syncliko.origin`. Android adds the extra `com.syncliko.origin` to `ClipDescription`.
 
 ### Latest-wins and `requestLatest`
@@ -104,3 +111,34 @@ Ordering is arrival order (clocks are not trusted), with one exception. If both 
 ## 6. Error codes
 
 `version`, `unauthorized`, `badFrame`, `unknownType`, `tooLarge`, `hashMismatch`, `pairingClosed`, `badToken`, `rejected`.
+
+## 7. Files
+
+Files are sent on purpose, one by one. They are saved, not put on the clipboard, and have nothing to do with "the newest copy wins".
+A device that takes files says so with `"files"` in the `features` of its `hello` (since 0.5). File frames MUST NOT be sent to one that doesn't.
+
+- Each direction moves one file at a time; the rest wait in the sender's queue.
+- `fileOffer` starts a transfer. `id` is new for every transfer: 1 to 64 characters of `A-Z a-z 0-9 -`, such as a UUID. `size` is missing when the sender doesn't know it.
+  A file is offered once per connection.
+- The receiver answers an offer with one of:
+  - `fileAccept`, whose `offset` is the number of bytes it already holds for this `id` (0 for a new file);
+  - `fileDone`, if it finished this `id` before (its `fileDone` got lost);
+  - `fileCancel`, if it has no room for the file (`noSpace`), its user cancelled this `id` before (`cancelled`) or it can't take the file for another reason (`failed`).
+- The accepted offset is also the first progress of this connection. The sender goes on exactly from there, even if more was confirmed on an earlier connection, and
+  carries nothing over from it. An offset beyond the size is an error: `fileCancel{failed}`.
+- `fileChunk` frames follow, each up to 262 144 bytes and starting where the previous one ended. After writing one, the receiver sends `fileProgress` with the number of bytes it has.
+  The sender MUST NOT run more than 2 MiB (2 097 152 bytes) ahead of that, so a clip or a pong never waits behind more.
+- `fileEnd` carries the size and the SHA-256 (lowercase hex) of the whole file, not only of what this connection moved. The receiver checks both, puts the file in its place and
+  only then answers `fileDone`, on whatever connection is open by then. If they don't match, or a chunk is out of place, too big or too far ahead, it drops the data and answers
+  `fileCancel{failed}`.
+- If the connection breaks, the sender offers the same `id` on the next one. An offer with another `id` means it has given up on the unfinished file. The receiver may also drop an
+  unfinished file that isn't offered again within 30 s of a new connection.
+- A sender that is owed an answer to its offer (unless the receiver is paused) or to a chunk closes the connection when it neither hears anything nor gets any data out for 30 s, and
+  goes on with the next one. Once all bytes are confirmed, it waits up to 10 minutes for `fileDone`. After three such closes in a row that got the file no further, it gives up:
+  `fileCancel{failed}`.
+- While syncing is paused on the receiver, it holds the offer of a new file and answers when it is resumed. Any other offer is answered all the same: what has started is finished.
+- `fileCancel` ends a transfer from either side. `reason` is `cancelled` (by the user), `noSpace` or `failed`; treat unknown reasons as `failed`. A sender that gave up on an offered file
+  while there was no connection says so after the receiver's `hello` on the next one.
+- Frames about an `id` that isn't the current one are ignored: they crossed a cancel or a reconnect.
+- `name` is a display name, not a path: receivers MUST strip separators (`/`, `\`, `:`), control characters and leading dots. Both apps also shorten it to 200 bytes, keeping the extension.
+- Clips and control messages go before file data. `fileChunk` and `fileEnd` keep their order.

@@ -67,13 +67,19 @@ public final class SyncServer: @unchecked Sendable {
         /// Tried when another program holds `preferredPort`, before taking any free port; 0 for none.
         public var fallbackPort: UInt16
         public var bonjourName: String?
+        /// How to keep received files; nil if this Mac neither takes nor sends any.
+        public var files: FileHandling?
 
-        public init(identity: TLSIdentity, hello: Hello, preferredPort: UInt16 = SynclikoProtocol.defaultPort, fallbackPort: UInt16 = 0, bonjourName: String? = nil) {
+        public init(
+            identity: TLSIdentity, hello: Hello, preferredPort: UInt16 = SynclikoProtocol.defaultPort, fallbackPort: UInt16 = 0,
+            bonjourName: String? = nil, files: FileHandling? = nil
+        ) {
             self.identity = identity
             self.hello = hello
             self.preferredPort = preferredPort
             self.fallbackPort = fallbackPort
             self.bonjourName = bonjourName
+            self.files = files
         }
     }
 
@@ -88,6 +94,8 @@ public final class SyncServer: @unchecked Sendable {
         case requestLatest(from: ConnectedPeer)
         /// The peer confirmed it has the clip with this id.
         case clipDelivered(String, to: Data)
+        /// A file to or from the device with this fingerprint started, moved on or ended.
+        case file(FileTransfer, peer: Data)
         case pairingRequested(PairingCandidate)
         case pairingFinished(PairedDevice?, candidate: UUID?, reason: String?)
     }
@@ -112,6 +120,8 @@ public final class SyncServer: @unchecked Sendable {
     private var listener: NWListener?
     private var sessions: [UUID: (session: SyncSession, role: SessionRole)] = [:]
     private var trusted: Set<Data> = []
+    /// Files on their way to and from each paired device; they outlive its connections.
+    private var fileTransfers: [Data: FileTransfers] = [:]
     /// Guarded by a mutex (not `queue`) so it can be opened from any thread, including event handlers.
     private let pairingState = Mutex<PairingWindow?>(nil)
     private var pairing: PairingWindow? {
@@ -126,6 +136,7 @@ public final class SyncServer: @unchecked Sendable {
     public init(configuration: Configuration, onEvent: @escaping @Sendable (Event) -> Void) {
         self.configuration = configuration
         hello = configuration.hello
+        if configuration.files != nil { hello.features = (hello.features ?? []) + [Feature.files] }
         self.onEvent = onEvent
     }
 
@@ -135,6 +146,7 @@ public final class SyncServer: @unchecked Sendable {
         queue.async { [self] in
             trusted = trustedFingerprints
             endpointsProvider = endpoints
+            if let files = configuration.files { PartialFile.removeLeftovers(in: files.folder) }
             portDeadline = Date().addingTimeInterval(Self.portPatience)
             startListener(port: configuration.preferredPort)
         }
@@ -147,9 +159,12 @@ public final class SyncServer: @unchecked Sendable {
             listener = nil
             for entry in sessions.values { entry.session.close(reason: "server stopped") }
             sessions.removeAll()
+            for files in fileTransfers.values { files.discard() }
+            fileTransfers.removeAll()
         }
     }
 
+    /// Replaces the list of paired devices. What was on its way to or from a removed one is dropped, without events about its files.
     public func setTrusted(_ fingerprints: Set<Data>) {
         queue.async { [self] in
             trusted = fingerprints
@@ -164,6 +179,10 @@ public final class SyncServer: @unchecked Sendable {
                     entry.session.close(after: .error(ProtocolErrorMessage(code: .unauthorized, message: "device removed")), reason: "device removed")
                     sessions[id] = nil
                 }
+            }
+            for (fingerprint, files) in fileTransfers where !fingerprints.contains(fingerprint) {
+                files.discard()
+                fileTransfers[fingerprint] = nil
             }
         }
     }
@@ -180,6 +199,7 @@ public final class SyncServer: @unchecked Sendable {
                 default: break
                 }
             }
+            for files in fileTransfers.values { files.setPaused(paused) }
         }
     }
 
@@ -211,6 +231,39 @@ public final class SyncServer: @unchecked Sendable {
                 if case .authenticated = entry.role { entry.session.send(.endpoints(Endpoints(endpoints: list))) }
             }
         }
+    }
+
+    // MARK: - Files
+
+    /// Queues a file for a paired device. It's sent as soon as the device is connected and the files before it are through;
+    /// `Event.file` tells how it goes.
+    public func sendFile(_ file: OutgoingFile, to fingerprint: Data) {
+        queue.async { [self] in
+            if let files = files(of: fingerprint) {
+                files.send(file)
+            } else {
+                // The device was removed a moment ago.
+                if file.deleteWhenDone { try? FileManager.default.removeItem(at: file.url) }
+                var transfer = FileTransfer(id: file.id, name: file.name, mime: file.mime, size: nil, direction: .sending)
+                transfer.state = .failed(.failed)
+                onEvent(.file(transfer, peer: fingerprint))
+            }
+        }
+    }
+
+    /// Cancels a file on its way to or from a device. There are no more events about it, unless it was finished already.
+    public func cancelFile(_ id: String, with fingerprint: Data) {
+        queue.async { [self] in fileTransfers[fingerprint]?.cancel(id) }
+    }
+
+    private func files(of fingerprint: Data) -> FileTransfers? {
+        guard let handling = configuration.files, trusted.contains(fingerprint) else { return nil }
+        if let files = fileTransfers[fingerprint] { return files }
+        let files = FileTransfers(queue: queue, handling: handling, isPaused: hello.paused == true) { [onEvent] in
+            onEvent(.file($0, peer: fingerprint))
+        }
+        fileTransfers[fingerprint] = files
+        return files
     }
 
     // MARK: - Pairing
@@ -456,12 +509,14 @@ public final class SyncServer: @unchecked Sendable {
             sessions[session.id]?.role = .authenticated(peer)
             if let port { session.send(.endpoints(Endpoints(endpoints: endpointsProvider(port)))) }
             onEvent(.peerConnected(peer))
+            files(of: fp)?.attach(session, peer: hello)
 
         case (.hello(let hello), .authenticated(let peer)):
             let updated = ConnectedPeer(fingerprint: peer.fingerprint, hello: hello, address: peer.address)
             guard updated != peer else { return }
             sessions[session.id]?.role = .authenticated(updated)
             onEvent(.peerUpdated(updated))
+            fileTransfers[peer.fingerprint]?.peerChanged(hello)
 
         case (.clip(let clip), .authenticated(let peer)):
             onEvent(.clipReceived(clip, from: peer))
@@ -472,7 +527,9 @@ public final class SyncServer: @unchecked Sendable {
         case (.closed, _):
             sessions[session.id] = nil
             switch role {
-            case .authenticated(let peer): onEvent(.peerDisconnected(fingerprint: peer.fingerprint))
+            case .authenticated(let peer):
+                onEvent(.peerDisconnected(fingerprint: peer.fingerprint))
+                fileTransfers[peer.fingerprint]?.detach(session)
             case .awaitingConfirmation(let candidate): onEvent(.pairingFinished(nil, candidate: candidate.id, reason: "connection closed"))
             default: break
             }
@@ -480,7 +537,10 @@ public final class SyncServer: @unchecked Sendable {
         case (.ack(let id), .authenticated(let peer)):
             onEvent(.clipDelivered(id, to: peer.fingerprint))
 
-        case (.ack, _), (.remoteError, _), (.endpoints, _), (.pairResult, _), (.secured, _):
+        case (.file(let message), .authenticated(let peer)):
+            fileTransfers[peer.fingerprint]?.receive(message, from: session)
+
+        case (.ack, _), (.remoteError, _), (.endpoints, _), (.pairResult, _), (.secured, _), (.file, _):
             break
 
         default:

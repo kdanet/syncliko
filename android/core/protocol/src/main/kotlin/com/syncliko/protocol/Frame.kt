@@ -18,6 +18,13 @@ enum class FrameType(val code: Int) {
     PONG(0x21),
     REQUEST_LATEST(0x30),
     ENDPOINTS(0x31),
+    FILE_OFFER(0x40),
+    FILE_ACCEPT(0x41),
+    FILE_CHUNK(0x42),
+    FILE_END(0x43),
+    FILE_PROGRESS(0x44),
+    FILE_DONE(0x45),
+    FILE_CANCEL(0x46),
     ERROR(0x7F);
 
     companion object {

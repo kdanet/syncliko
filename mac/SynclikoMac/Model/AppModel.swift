@@ -15,6 +15,8 @@ enum DebugFlags {
     #if DEBUG
     static var autoPair: Bool { UserDefaults.standard.bool(forKey: "SynclikoAutoPair") }
     static var autoAcceptPairing: Bool { UserDefaults.standard.bool(forKey: "SynclikoAutoAcceptPairing") }
+    /// Sent to the first device that connects.
+    static var sendFile: String? { UserDefaults.standard.string(forKey: "SynclikoSendFile") }
     #else
     static let autoPair = false
     static let autoAcceptPairing = false
@@ -26,6 +28,7 @@ struct HistoryItem: Identifiable, Equatable {
     var id: String { clip.id }
     var clip: Clip
     let direction: Direction
+    /// The device or devices at the other end; nil for a copy made here that went nowhere.
     let peerName: String?
     let date: Date
     /// Pinned clips stay when the list is cleared or grows past its limit.
@@ -73,6 +76,19 @@ struct DeviceState: Identifiable {
     let route: Route?
     /// Syncing is paused on that device.
     var paused = false
+
+    var summary: String {
+        guard online else {
+            // Phones close the connection while their screen is off and reconnect when it turns on. One that
+            // hasn't been here for a day has some other reason.
+            if let seen = device.lastSeen, Date().timeIntervalSince(seen) > 24 * 3600 {
+                return String(localized: "Last connected \(seen.formatted(.relative(presentation: .named)))")
+            }
+            return String(localized: "Connects when its screen is on")
+        }
+        if paused { return String(localized: "Syncing is paused on this device") }
+        return route == .tailscale ? String(localized: "Connected · Tailscale") : String(localized: "Connected · Wi-Fi")
+    }
 }
 
 struct PairingSession: Equatable {
@@ -120,6 +136,8 @@ final class AppModel {
     private(set) var isConfirmingPairing = false
     /// Clips just deleted or cleared, for a few seconds: the menu offers to bring them back.
     private(set) var removedClips: [HistoryItem] = []
+    /// Syncliko's data came from another Mac, so this one started over (see MacCheck). Until a phone is added.
+    private(set) var isFromAnotherMac = false
 
     var isPaused = false {
         didSet {
@@ -167,10 +185,17 @@ final class AppModel {
         }
     }
 
-    let deviceId = LocalDevice.id
+    let deviceId: String
     let deviceName = LocalDevice.name
     /// New versions on GitHub Releases (see UpdateChecker).
     let updates: UpdateChecker
+    /// Recent over any app (see QuickPaste).
+    let quickPaste: QuickPaste
+    /// Files sent and received (see FileCenter).
+    let files: FileCenter
+    /// Quick paste offers whatever was copied here, so while it's on every copy goes to Recent, sent or not. Not if macOS
+    /// asks about each reading of the clipboard: then only what a phone gets is worth a question.
+    var keepsLocalCopies: Bool { !devices.isEmpty && quickPaste.isOn && historyLimit > 0 && !isPaused && pasteboardAccess == .alwaysAllow }
 
     /// Opens the pairing window; set by the app scene.
     var presentPairingWindow: (() -> Void)?
@@ -195,6 +220,8 @@ final class AppModel {
     private var unreadChangeAt: Date?
     /// The same, unless it's too old to deliver. By the clock, because timers stand still while the Mac sleeps.
     private var freshUnreadChange: Date? { unreadChangeAt.flatMap { Date().timeIntervalSince($0) < SynclikoProtocol.latestMaxAge ? $0 : nil } }
+    /// Hash of the current copy if it went to Recent before any phone got it.
+    private var keptUnsent: String?
     /// Connected devices that take clips right now.
     private var receivers: [ConnectedPeer] { connectedPeers.filter { $0.hello.paused != true } }
     /// When a phone was last taken off pause. What was copied here before that isn't for it: it may have copied something
@@ -211,6 +238,9 @@ final class AppModel {
     private var pairWhenListening = false
     private var undoTimer: Timer?
     private var observers: [NSObjectProtocol] = []
+    #if DEBUG
+    private var unsentTestFile = DebugFlags.sendFile
+    #endif
     /// Debug snapshots (see Snapshot.swift) run on made-up data and never touch the network,
     /// the Keychain or saved settings.
     private(set) var isPreview = false
@@ -218,20 +248,33 @@ final class AppModel {
     var previewOnline: Set<String> = []
 
     init() {
+        // First of all: it decides whether the id, the key and the devices are this Mac's own.
+        let mac = MacCheck()
+        if mac.isAnotherOne {
+            LocalDevice.forgetId()
+            deviceStore.save([])
+        }
+        deviceId = LocalDevice.id
         updates = UpdateChecker()
-        pasteboard = PasteboardBridge(deviceId: LocalDevice.id)
+        quickPaste = QuickPaste()
+        files = FileCenter(store: FileStore())
+        pasteboard = PasteboardBridge(deviceId: deviceId)
         isPaused = UserDefaults.standard.bool(forKey: "paused")
         historyLimit = UserDefaults.standard.object(forKey: "historyLimit") as? Int ?? 30
         hidesSecrets = UserDefaults.standard.object(forKey: "hidesSecrets") as? Bool ?? true
         devices = deviceStore.load()
         history = historyStore.load()
-        start()
+        start(mac)
+        isFromAnotherMac = MacCheck.startedOver && devices.isEmpty
     }
 
     #if DEBUG
     init(preview devices: [PairedDevice], history: [HistoryItem]) {
+        deviceId = "mac-preview"
         updates = UpdateChecker(enabled: false)
-        pasteboard = PasteboardBridge(deviceId: "mac-preview")
+        quickPaste = QuickPaste(enabled: false)
+        files = FileCenter(store: nil)
+        pasteboard = PasteboardBridge(deviceId: deviceId)
         historyLimit = 30
         hidesSecrets = true
         isPreview = true
@@ -244,7 +287,7 @@ final class AppModel {
 
     func setPreview(devices: [PairedDevice]? = nil, history: [HistoryItem]? = nil, pairing: PairingSession?? = nil,
                     candidate: PairingCandidate?? = nil, outcome: PairingOutcome?? = nil, access: NSPasteboard.AccessBehavior? = nil,
-                    removed: [HistoryItem]? = nil, waiting: Bool? = nil) {
+                    removed: [HistoryItem]? = nil, waiting: Bool? = nil, fromAnotherMac: Bool? = nil) {
         if let devices { self.devices = devices }
         if let history { self.history = history }
         if let pairing { self.pairing = pairing }
@@ -253,6 +296,13 @@ final class AppModel {
         if let access { pasteboardAccess = access }
         if let removed { removedClips = removed }
         if let waiting { waitingForPhone = waiting }
+        if let fromAnotherMac { isFromAnotherMac = fromAnotherMac }
+    }
+
+    /// Lets a preview notice copies on the snapshots' pasteboard.
+    func setPreviewWatching(_ on: Bool) {
+        pasteboard.onChange = { [weak self] in self?.pasteboardChanged() }
+        if on { watchPasteboardIfNeeded() } else { pasteboard.stop() }
     }
     #endif
 
@@ -295,9 +345,13 @@ final class AppModel {
 
     // MARK: Lifecycle
 
-    private func start() {
+    private func start(_ mac: MacCheck) {
         do {
-            identity = try KeychainIdentityStore(service: AppEnvironment.keychainService).loadOrCreate(commonName: "Syncliko \(deviceName)")
+            let store = KeychainIdentityStore(service: AppEnvironment.keychainService), name = "Syncliko \(deviceName)"
+            if mac.isAnotherOne { try store.save(.generate(commonName: name)) }
+            identity = try store.loadOrCreate(commonName: name)
+            // Only now: if anything above fails, the next launch starts over again.
+            mac.remember()
         } catch {
             startupError = String(localized: "Syncliko couldn’t read its encryption key from the Keychain. Allow access when macOS asks, then restart Syncliko.")
             status = .failed("identity")
@@ -312,7 +366,8 @@ final class AppModel {
             hello: hello,
             preferredPort: savedPort == 0 ? AppEnvironment.defaultPort : savedPort,
             fallbackPort: UInt16(clamping: UserDefaults.standard.integer(forKey: "fallbackPort")),
-            bonjourName: AppEnvironment.isUnderTest ? nil : deviceName
+            bonjourName: AppEnvironment.isUnderTest ? nil : deviceName,
+            files: FileHandling(folder: LocalFiles.temporaryFolder, store: LocalFiles.keep)
         )) { [weak self] event in
             // Hop to the main thread preserving event order.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(event) } }
@@ -321,6 +376,8 @@ final class AppModel {
         NetworkInterfaces.refreshTailscaleName { [weak server] in server?.refreshEndpoints() }
         server.start(trustedFingerprints: trustedFingerprints) { port in NetworkInterfaces.endpoints(port: port) }
 
+        files.onSend = { [weak server] file, device in Data(hexString: device).map { server?.sendFile(file, to: $0) } }
+        files.onCancel = { [weak server] id, device in Data(hexString: device).map { server?.cancelFile(id, with: $0) } }
         pasteboard.onChange = { [weak self] in self?.pasteboardChanged() }
         watchPasteboardIfNeeded()
         refreshPasteboardAccess()
@@ -343,6 +400,7 @@ final class AppModel {
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.server?.stop()
+                self?.files.stopZipping()
                 HistoryStore.flush()
             }
         })
@@ -388,16 +446,29 @@ final class AppModel {
 
     // MARK: Clipboard flow
 
-    /// The pasteboard changed. We read it only when someone can receive it — fewer reads means fewer
-    /// privacy prompts and no needless exposure of what the user copies.
+    /// The pasteboard changed. We read it only when someone can receive it or Recent keeps every copy — fewer reads
+    /// means fewer privacy prompts and no needless exposure of what the user copies.
     private func pasteboardChanged() {
         refreshPasteboardAccess()
         // Whatever is there now, readable or not, replaces the clip a reconnecting phone would have got.
         if let clip = lastLocalClip { previousClip = (clip, lastLocalAt, lastLocalDelivered) }
         lastLocalClip = nil
+        keptUnsent = nil
         guard !isPaused, pasteboardAccess != .alwaysDeny else { return }
         unreadChangeAt = Date()
-        if receivers.isEmpty { waitForPhone() } else { readAndSend() }
+        guard receivers.isEmpty else { return readAndSend() }
+        waitForPhone()
+        if keepsLocalCopies { keepUnsentCopy() }
+    }
+
+    /// Puts a copy that no phone can take right now in Recent. It may still be sent later (see waitForPhone).
+    private func keepUnsentCopy() {
+        let copiedAt = Date()
+        pasteboard.read { [weak self] clip, isCurrent in
+            guard let self, let clip, keepsLocalCopies, !echo.shouldSuppress(clip.header.sha256) else { return }
+            if isCurrent { keptUnsent = clip.header.sha256 }
+            remember(HistoryItem(clip: clip, direction: .sent, peerName: nil, date: copiedAt))
+        }
     }
 
     /// Keeps the unread copy for as long as it's worth delivering.
@@ -449,17 +520,22 @@ final class AppModel {
             let targets = peer.map { [$0] } ?? receivers
             for target in targets { server?.send(clip, to: target.fingerprint) }
             log.notice("sent \(clip.kind.rawValue, privacy: .public) \(clip.content.count) B to \(targets.count)")
-            record(clip, .sent, peer: targets.count == 1 ? targets[0].hello.deviceName : nil)
+            pulse(.sent)
+            // Not if it was in Recent already and the user removed it before the phone came.
+            if keptUnsent == clip.header.sha256, !history.contains(where: { $0.clip.header.sha256 == keptUnsent }) { return }
+            remember(clip, .sent, peer: targets.isEmpty ? nil : targets.map(\.hello.deviceName).formatted())
         }
     }
 
     private func received(_ clip: Clip, from peer: ConnectedPeer) {
         log.notice("received \(clip.kind.rawValue, privacy: .public) \(clip.content.count) B from \(peer.hello.deviceName, privacy: .public)")
-        guard !isPaused, !receivedIds.contains(clip.id) else { return }
+        // Our own copy coming back would overwrite whatever was copied here since.
+        guard !isPaused, clip.header.origin != deviceId, !receivedIds.contains(clip.id) else { return }
         receivedIds = receivedIds.suffix(31) + [clip.id]
         if isOlderThanOurs(clip, from: peer) {
             // Both sides copied something while apart. The newer copy wins on both; this one only goes to Recent.
-            record(clip, .received, peer: peer.hello.deviceName)
+            pulse(.received)
+            remember(clip, .received, peer: peer.hello.deviceName)
             return
         }
         echo.note(clip.header.sha256)
@@ -470,7 +546,8 @@ final class AppModel {
         for other in receivers where other.fingerprint != peer.fingerprint {
             server?.send(clip, to: other.fingerprint)
         }
-        record(clip, .received, peer: peer.hello.deviceName)
+        pulse(.received)
+        remember(clip, .received, peer: peer.hello.deviceName)
     }
 
     /// Whether a clip a phone brings along right after reconnecting was copied before the one we got meanwhile, here or
@@ -495,9 +572,12 @@ final class AppModel {
 
     // MARK: Recent
 
-    private func record(_ clip: Clip, _ direction: HistoryItem.Direction, peer: String?) {
+    private func pulse(_ direction: HistoryItem.Direction) {
         lastActivity = direction
         activityPulse += 1
+    }
+
+    private func remember(_ clip: Clip, _ direction: HistoryItem.Direction, peer: String?) {
         remember(HistoryItem(clip: clip, direction: direction, peerName: peer, date: Date()))
     }
 
@@ -625,6 +705,12 @@ final class AppModel {
             updateDevice(peer)
             // Deliver a copy made while the phone was away, like Universal Clipboard does.
             deliverWaitingCopy(to: peer)
+            #if DEBUG
+            if let path = unsentTestFile, let device = devices.first(where: { $0.fingerprintHex == peer.fingerprint.hexString }) {
+                unsentTestFile = nil
+                files.send([URL(fileURLWithPath: path)], to: device)
+            }
+            #endif
         case .peerUpdated(let peer):
             guard let index = connectedPeers.firstIndex(where: { $0.fingerprint == peer.fingerprint }) else { break }
             if connectedPeers[index].hello.paused == true, peer.hello.paused != true { resumedAt[peer.fingerprint] = Date() }
@@ -639,6 +725,8 @@ final class AppModel {
             if previousClip?.clip.id == id { previousClip?.delivered.insert(fingerprint) }
         case .clipReceived(let clip, let peer):
             received(clip, from: peer)
+        case .file(let transfer, let fingerprint):
+            if let device = devices.first(where: { $0.fingerprintHex == fingerprint.hexString }) { files.changed(transfer, with: device) }
         case .requestLatest(let peer):
             // Phones ask after every reconnect. Not while a newer copy is about to be read (see peerConnected), and
             // never a clip the phone made or already got: that would overwrite whatever was copied on it since.
@@ -667,8 +755,9 @@ final class AppModel {
                 devices.removeAll { $0.fingerprintHex == device.fingerprintHex || $0.deviceId == device.deviceId }
                 devices.append(device)
                 deviceStore.save(devices)
-                server?.setTrusted(trustedFingerprints)
-                watchPasteboardIfNeeded()
+                isFromAnotherMac = false
+                MacCheck.startedOver = false
+                trustedDevicesChanged()
                 pairingOutcome = .paired(device.name)
                 closePairingWindowState()
             } else if wasPending {
@@ -742,8 +831,13 @@ final class AppModel {
     func remove(_ device: PairedDevice) {
         devices.removeAll { $0.id == device.id }
         deviceStore.save(devices)
-        server?.setTrusted(trustedFingerprints)
         connectedPeers.removeAll { $0.fingerprint.hexString == device.fingerprintHex }
+        trustedDevicesChanged()
+    }
+
+    private func trustedDevicesChanged() {
+        server?.setTrusted(trustedFingerprints)
+        files.keepOnly(devices)
         watchPasteboardIfNeeded()
     }
 
@@ -757,7 +851,7 @@ final class AppModel {
     func openPasteboardPrivacySettings() { openPrivacySettings("Privacy_Pasteboard") }
     func openLocalNetworkSettings() { openPrivacySettings("Privacy_LocalNetwork") }
 
-    private func openPrivacySettings(_ pane: String) {
+    func openPrivacySettings(_ pane: String) {
         let urls = [
             "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(pane)",
             "x-apple.systempreferences:com.apple.preference.security?\(pane)",

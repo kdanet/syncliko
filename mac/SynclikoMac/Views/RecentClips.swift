@@ -2,28 +2,34 @@ import AppKit
 import SwiftUI
 import SynclikoProtocol
 
-/// Recent clips with search, pinning and undo. Shown in the menu and, for people who hide the menu bar icon,
-/// in the Settings window.
+/// Recent clips with search, pinning and undo. Shown in the menu, in the quick-paste panel and, for people who hide
+/// the menu bar icon, in the Settings window.
 struct RecentClips: View {
     enum Style {
         /// As tall as its content, up to a limit.
         case menu
         /// Fills the window.
         case window
+        /// Quick paste: fills the panel, always ready to search, and one clip is always selected.
+        case panel
     }
 
     @Environment(AppModel.self) private var model
     var style: Style = .menu
+    /// How tall the list may get in the menu.
+    var menuHeight: CGFloat = 330
+    /// Takes the clicked clip instead of copying it.
+    var onPick: ((HistoryItem) -> Void)?
     @State private var isSearching = false
     @State private var query = ""
     @State private var showsShortcuts = false
-    /// While searching: the clip Return copies, moved with the arrow keys.
-    @State private var selection = 0
+    /// The clip Return takes, moved with the arrow keys; nil is the first one.
+    @State private var selectedID: HistoryItem.ID?
     /// Copied from the keyboard, to show the same check mark as after a click.
     @State private var confirmed: HistoryItem.ID?
     @FocusState private var searchFocused: Bool
 
-    private var searchOpen: Bool { isSearching && !model.history.isEmpty }
+    private var searchOpen: Bool { style == .panel || (isSearching && !model.history.isEmpty) }
     private var needle: String { searchOpen ? query.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
 
     /// Pinned clips first, newest first within each group. A search never looks inside hidden clips: finding one
@@ -35,21 +41,35 @@ struct RecentClips: View {
         return found.filter(\.pinned) + found.filter { !$0.pinned }
     }
 
+    /// Where the selection is now. By id, so that a clip arriving meanwhile doesn't move it to another one.
+    private var selection: Int { items.firstIndex { $0.id == selectedID } ?? 0 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            header
-            if searchOpen { searchField }
-            content
+        VStack(alignment: .leading, spacing: style == .panel ? 0 : 2) {
+            if style == .panel {
+                panelSearchField
+                Divider()
+                content
+                panelFooter
+            } else {
+                header
+                if searchOpen { searchField }
+                content
+            }
         }
         .onModifierKeysChanged(mask: .command) { _, keys in showsShortcuts = keys.contains(.command) }
         .animation(.smooth(duration: 0.2), value: searchOpen)
+        .onAppear { if style == .panel { selectedID = items.first?.id } }
     }
 
     // MARK: Header
 
     private var header: some View {
         HStack(spacing: 12) {
-            SectionTitle("Recent")
+            HStack(spacing: -6) { // the title brings its own margins
+                SectionTitle("Recent")
+                if style == .menu, let shortcut = model.quickPaste.shortcut { shortcutHint(shortcut) }
+            }
             Spacer(minLength: 0)
             Group {
                 if !model.removedClips.isEmpty {
@@ -77,19 +97,34 @@ struct RecentClips: View {
         .padding(.trailing, 14)
     }
 
+    /// Tells that the same list opens in any app; a click shows it.
+    private func shortcutHint(_ shortcut: KeyShortcut) -> some View {
+        Button {
+            NSApp.keyWindow?.close() // the menu
+            model.quickPaste.open()
+        } label: {
+            Text(shortcut.label).font(.caption).foregroundStyle(.tertiary).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Quick paste: press \(shortcut.label) in any app, pick a clip, and it’s pasted there")
+        .accessibilityLabel("Quick paste")
+        .accessibilityValue(shortcut.label)
+    }
+
     private func toggleSearch() {
         if searchOpen { closeSearch() } else { isSearching = true }
     }
 
     private func moveSelection(_ step: Int) -> KeyPress.Result {
         guard !items.isEmpty else { return .ignored }
-        selection = min(max(selection + step, 0), items.count - 1)
+        selectedID = items[min(max(selection + step, 0), items.count - 1)].id
         return .handled
     }
 
-    private func copySelection() {
+    private func takeSelection() {
         guard items.indices.contains(selection) else { return }
         let item = items[selection]
+        if let onPick { return onPick(item) }
         model.restore(item)
         confirmed = item.id
         Task {
@@ -101,27 +136,14 @@ struct RecentClips: View {
     private func closeSearch() {
         isSearching = false
         query = ""
+        selectedID = nil
     }
 
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Search clips", text: $query)
-                .textFieldStyle(.plain)
-                .font(.callout)
-                .focused($searchFocused)
-                // Once the field is in the window: a focus asked for earlier is dropped.
-                .onAppear { DispatchQueue.main.async { searchFocused = true } }
-                .onExitCommand(perform: closeSearch)
-                .onSubmit(copySelection)
-                .onKeyPress(.downArrow) { moveSelection(1) }
-                .onKeyPress(.upArrow) { moveSelection(-1) }
-                .onChange(of: query) { selection = 0 }
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-            }
+            queryField.font(.callout).onExitCommand(perform: closeSearch)
+            clearButton
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -131,10 +153,92 @@ struct RecentClips: View {
         .transition(.opacity)
     }
 
+    private var queryField: some View {
+        TextField("Search clips", text: $query)
+            .textFieldStyle(.plain)
+            .focused($searchFocused)
+            // Once the field is in the window: a focus asked for earlier is dropped.
+            .onAppear { DispatchQueue.main.async { searchFocused = true } }
+            .onSubmit(takeSelection)
+            .onKeyPress(.downArrow) { moveSelection(1) }
+            .onKeyPress(.upArrow) { moveSelection(-1) }
+            .onChange(of: query) { selectedID = items.first?.id }
+    }
+
+    @ViewBuilder private var clearButton: some View {
+        if !query.isEmpty {
+            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+        }
+    }
+
+    // MARK: Quick paste
+
+    private var panelSearchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(.secondary).accessibilityHidden(true)
+            queryField
+                .font(.system(size: 18))
+                // Esc clears the search first; the next one is for the panel, which closes.
+                .onKeyPress(.escape) {
+                    guard !query.isEmpty else { return .ignored }
+                    query = ""
+                    return .handled
+                }
+            clearButton
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 52)
+    }
+
+    /// Why some copies are missing, and Undo.
+    @ViewBuilder private var panelFooter: some View {
+        let gap = model.history.isEmpty ? nil : model.recentGap
+        if gap != nil || !model.removedClips.isEmpty {
+            Divider()
+            HStack(spacing: 8) {
+                if let gap { Text(gap.explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                Spacer(minLength: 0)
+                if let gap { GapButton(gap: gap) }
+                if !model.removedClips.isEmpty {
+                    Button("Undo") { withAnimation(.smooth) { model.undoRemoval() } }.keyboardShortcut("z", modifiers: .command)
+                }
+            }
+            .font(.caption)
+            .controlSize(.small)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private var panelMessage: some View {
+        VStack(spacing: 10) {
+            Image(systemName: model.history.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+                .font(.system(size: 22)).foregroundStyle(.tertiary).accessibilityHidden(true)
+            Group {
+                if !model.history.isEmpty {
+                    Text("Nothing found")
+                } else if let gap = model.recentGap {
+                    Text(gap.explanation)
+                    GapButton(gap: gap)
+                } else {
+                    Text("Copy something on your Mac or phone and it shows up here.")
+                }
+            }
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     // MARK: List
 
     @ViewBuilder private var content: some View {
-        if model.history.isEmpty {
+        if style == .panel, items.isEmpty {
+            panelMessage
+        } else if model.history.isEmpty {
             EmptyRow(icon: "doc.on.clipboard", text: model.historyLimit == 0
                 ? "Recent is off. Copies still sync; they just aren’t kept here."
                 : "Copy something on your Mac or phone and it shows up here.")
@@ -144,8 +248,9 @@ struct RecentClips: View {
             if style == .window { Spacer(minLength: 0) }
         } else {
             switch style {
-            case .menu: ScrollViewReader { scroll in FittingScrollView(maxHeight: 330) { rows }.onChange(of: selection) { follow(scroll) } }
+            case .menu: ScrollViewReader { scroll in FittingScrollView(maxHeight: menuHeight) { rows }.onChange(of: selection) { follow(scroll) } }
             case .window: ScrollViewReader { scroll in ScrollView { rows.padding(.bottom, 12) }.onChange(of: selection) { follow(scroll) } }
+            case .panel: ScrollViewReader { scroll in ScrollView { rows.padding(.vertical, 6) }.onChange(of: selection) { follow(scroll) } }
             }
         }
     }
@@ -159,8 +264,8 @@ struct RecentClips: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    ClipRow(item: item, now: context.date, number: index < 9 ? index + 1 : nil, showsNumber: showsShortcuts,
-                            isSelected: !needle.isEmpty && index == selection, isConfirmed: confirmed == item.id)
+                    ClipRow(item: item, now: context.date, number: index < 9 ? index + 1 : nil, showsNumber: showsShortcuts || style == .panel,
+                            isSelected: index == selection && (style == .panel || !needle.isEmpty), isConfirmed: confirmed == item.id, onPick: onPick)
                         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
                 }
             }
@@ -172,7 +277,7 @@ struct RecentClips: View {
 
 /// Grows with its content up to a limit and scrolls past it (a bare ScrollView in a menu bar panel has no
 /// height of its own and would collapse to nothing).
-private struct FittingScrollView<Content: View>: View {
+struct FittingScrollView<Content: View>: View {
     let maxHeight: CGFloat
     @ViewBuilder let content: Content
     @State private var contentHeight: CGFloat = 0
@@ -207,9 +312,9 @@ private struct EmptyRow: View {
     }
 }
 
-/// One clip. A click copies it again; the other actions appear on hover, and VoiceOver and the context menu
-/// always have them.
-private struct ClipRow: View {
+/// One clip. A click copies it again (or pastes it, in quick paste); the other actions appear on hover, and VoiceOver
+/// and the context menu always have them.
+struct ClipRow: View {
     @Environment(AppModel.self) private var model
     let item: HistoryItem
     let now: Date
@@ -218,6 +323,10 @@ private struct ClipRow: View {
     let showsNumber: Bool
     let isSelected: Bool
     let isConfirmed: Bool
+    /// Set in quick paste.
+    let onPick: ((HistoryItem) -> Void)?
+    /// What rows in quick paste are high: they have one line of text, so the panel's height follows from their number.
+    static let pickHeight: CGFloat = 48
     @State private var hovering = false
     @State private var copied = false
     @State private var revealed = false
@@ -225,6 +334,9 @@ private struct ClipRow: View {
 
     private var isSecret: Bool { item.clip.header.sensitive && model.hidesSecrets }
     private var isHidden: Bool { isSecret && !revealed }
+    private var isPicking: Bool { onPick != nil }
+    /// Quick paste always has a selected row, so there it's as clear as in a menu.
+    private var isEmphasized: Bool { isSelected && isPicking }
 
     var body: some View {
         Button(action: copy) {
@@ -232,17 +344,22 @@ private struct ClipRow: View {
                 preview
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.callout)
-                        .lineLimit(2)
+                        .font(isPicking ? .body : .callout)
+                        .lineLimit(isPicking ? 1 : 2)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 4) {
-                        if item.pinned { Image(systemName: "pin.fill").foregroundStyle(.orange).accessibilityLabel("Pinned") }
-                        Image(systemName: item.direction == .received ? "arrow.down.left" : "arrow.up.right").accessibilityHidden(true)
+                        if item.pinned {
+                            Image(systemName: "pin.fill").foregroundStyle(isEmphasized ? .white : .orange).accessibilityLabel("Pinned")
+                        }
+                        // Copied here and not sent anywhere: only the time.
+                        if item.peerName != nil {
+                            Image(systemName: item.direction == .received ? "arrow.down.left" : "arrow.up.right").accessibilityHidden(true)
+                        }
                         Text(subtitle).lineLimit(1)
                     }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(isPicking ? .caption : .caption2)
+                    .foregroundStyle(isEmphasized ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
                 }
                 if copied || isConfirmed {
                     Image(systemName: "checkmark.circle.fill")
@@ -250,30 +367,44 @@ private struct ClipRow: View {
                         .transition(.scale.combined(with: .opacity))
                         .accessibilityLabel("Copied")
                 } else if showsNumber, let number {
-                    Text("⌘\(number)").font(.caption).monospacedDigit().foregroundStyle(.tertiary).accessibilityHidden(true)
+                    Text("⌘\(number)").font(.caption).monospacedDigit().foregroundStyle(numberStyle).accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(hovering || isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .frame(height: isPicking ? Self.pickHeight : nil)
+            .foregroundStyle(isEmphasized ? .white : .primary)
+            .background(highlight, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .modifier(NumberShortcut(number: number))
         .overlay(alignment: .trailing) {
-            if hovering, !copied, !showsNumber { actions.padding(.trailing, 8) }
+            if hovering, !copied, isPicking || !showsNumber { actions.padding(.trailing, 8) }
         }
         .onHover { hovering = $0 }
         .animation(.snappy(duration: 0.15), value: hovering)
         .animation(.bouncy, value: copied || isConfirmed)
         .help(tooltip)
         .contextMenu { menuActions }
-        .accessibilityHint("Copy again")
+        .accessibilityHint(isPicking ? "Paste" : "Copy again")
+        .accessibilityAddTraits(isEmphasized ? .isSelected : [])
         .accessibilityActions { menuActions }
         .task(id: item.id) { await loadThumbnail() }
     }
 
+    private var highlight: AnyShapeStyle {
+        if isEmphasized { return AnyShapeStyle(Color.accentColor) }
+        return hovering || isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear)
+    }
+
+    private var numberStyle: AnyShapeStyle {
+        if isPicking, hovering { return AnyShapeStyle(.clear) } // the actions go there
+        return isEmphasized ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.tertiary)
+    }
+
     private func copy() {
+        if let onPick { return onPick(item) }
         model.restore(item)
         copied = true
         Task {
@@ -299,7 +430,7 @@ private struct ClipRow: View {
     }
 
     @ViewBuilder private var menuActions: some View {
-        Button("Copy", action: copy)
+        Button(isPicking ? "Paste" : "Copy", action: copy)
         if canOpen { Button("Open") { model.open(item) } }
         if isSecret { Button(revealed ? "Hide" : "Show") { revealed.toggle() } }
         Button(item.pinned ? "Unpin" : "Pin") { model.togglePin(item) }
@@ -377,7 +508,8 @@ private struct ClipRow: View {
     }
 
     private var tooltip: String {
-        isHidden || item.clip.kind == .image ? String(localized: "Copy again") : item.preview
+        guard isHidden || item.clip.kind == .image else { return item.preview }
+        return isPicking ? "" : String(localized: "Copy again")
     }
 
     private var subtitle: String {
@@ -400,7 +532,7 @@ private struct NumberShortcut: ViewModifier {
 }
 
 /// A small borderless button with its own hover highlight.
-private struct IconAction: View {
+struct IconAction: View {
     let title: LocalizedStringKey
     let symbol: String
     let action: () -> Void

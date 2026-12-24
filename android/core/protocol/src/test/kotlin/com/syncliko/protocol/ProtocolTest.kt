@@ -84,7 +84,7 @@ class FramingTest {
 
     @Test
     fun unknownTypeAndExtraKeys() {
-        assertFailsWith<UnknownFrameTypeException> { SynclikoProtocol.decode(Frame(0x42, "{}".encodeToByteArray())) }
+        assertFailsWith<UnknownFrameTypeException> { SynclikoProtocol.decode(Frame(0x55, "{}".encodeToByteArray())) }
         val ack = SynclikoProtocol.decode(Frame(0x12, """{"id":"x","future":1}""".encodeToByteArray()))
         assertEquals(Message.AckMsg(Ack("x")), ack)
     }
@@ -95,10 +95,20 @@ class FramingTest {
         assertEquals(Message.EndpointsMsg(Endpoints(listOf(Endpoint(host = "::1", kind = Endpoint.Kind.LAN, port = 1)))), endpoints)
         val error = SynclikoProtocol.decode(Frame(0x7F, """{"code":"new","message":"m"}""".encodeToByteArray()))
         assertEquals(Message.ErrorMsg(ProtocolError(ProtocolError.Code.BAD_FRAME, "m")), error)
+        val cancel = SynclikoProtocol.decode(Frame(0x46, """{"id":"x","reason":"moonPhase"}""".encodeToByteArray()))
+        assertEquals(Message.FileCancelMsg(FileCancel("x", FileCancel.Reason.FAILED)), cancel)
         // A clip of a kind we can't show is still an error, not a guess.
         assertFailsWith<BadHeaderException> {
             SynclikoProtocol.decode(Frame(0x10, """{"createdAt":0,"id":"x","kind":"video","mime":"","origin":"o","sensitive":false,"sha256":"","size":0}""".encodeToByteArray()))
         }
+    }
+
+    @Test
+    fun devicesOfAnUnknownPlatformAreWelcome() {
+        val hello = SynclikoProtocol.decode(Frame(0x01, """{"appVersion":"1","deviceId":"a","deviceName":"b","platform":"linux","protocolVersion":1}""".encodeToByteArray()))
+        assertEquals(Message.HelloMsg(Hello("1", "a", "b", platform = Platform.OTHER)), hello)
+        val request = SynclikoProtocol.decode(Frame(0x02, """{"deviceId":"a","deviceName":"b","platform":"windows","token":"t"}""".encodeToByteArray()))
+        assertEquals(Message.PairRequestMsg(PairRequest("a", "b", Platform.OTHER, "t")), request)
     }
 
     @Test

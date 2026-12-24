@@ -46,16 +46,20 @@ class KeystoreIdentity(
         current()
     }
 
-    /** Makes a new key if the current one still can't be used after a few tries. The Mac has to be paired again then. */
-    fun replaceIfBroken() {
+    /**
+     * Makes a new key if the current one still can't be used after a few tries. Returns whether it did: every Mac has to
+     * be paired again then.
+     */
+    fun replaceIfBroken(): Boolean {
         repeat(3) { attempt ->
             if (attempt > 0) pause()
-            if (runCatching(::reload).isSuccess) return
+            if (runCatching(::reload).isSuccess) return false
         }
         synchronized(this) {
             loaded = null
             vault.delete()
         }
+        return true
     }
 
     @Synchronized private fun current(): Loaded = loaded ?: read().also { loaded = it }

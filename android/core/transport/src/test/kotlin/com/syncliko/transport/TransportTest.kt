@@ -6,6 +6,7 @@ import com.syncliko.protocol.ClipAssembler
 import com.syncliko.protocol.ClipKind
 import com.syncliko.protocol.Endpoint
 import com.syncliko.protocol.Endpoints
+import com.syncliko.protocol.FilePosition
 import com.syncliko.protocol.Frame
 import com.syncliko.protocol.Hello
 import com.syncliko.protocol.Message
@@ -30,12 +31,17 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.junit.Assume.assumeTrue
 import java.io.DataInputStream
+import java.io.File
 import java.math.BigInteger
 import java.net.InetAddress
+import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -199,6 +205,22 @@ class TransportTest {
     }
 
     /** "Delivered" means the Mac said so; a clip it never confirmed comes back to be sent again. */
+    /** While its pairing window is open, a Mac lets unknown phones in, and only then says that it doesn't know them. */
+    @Test
+    fun aRefusalCountsEvenIfTheMacHangsUpRightAfterIt() = runBlocking {
+        ScriptedMac(testIdentity("Mac"), { true }) { socket ->
+            socket.send(Message.ErrorMsg(ProtocolError(ProtocolError.Code.UNAUTHORIZED, "not authenticated")))
+        }.use { mac ->
+            repeat(20) {
+                val client = SyncClient(phone, hello, scope)
+                client.start(mac.target("Mac", "mac"))
+                val waiting = withTimeout(10_000) { client.state.first { it is SyncClient.State.Waiting } }
+                assertEquals(ConnectionProblem.MAC_FORGOT_PHONE, (waiting as SyncClient.State.Waiting).problem, waiting.error)
+                client.stop()
+            }
+        }
+    }
+
     @Test
     fun onlyConfirmedClipsCountAsDelivered() = runBlocking {
         var confirm = true
@@ -384,12 +406,207 @@ class TransportTest {
         client.stop()
     }
 
+    /** The router gave our Mac's address to the user's other Mac: that's no reason to call ours changed, or to wait for long. */
+    @Test
+    fun anAddressOfAnotherPairedMacIsOnlyDropped() = runBlocking {
+        val attempts = AtomicInteger()
+        ScriptedMac(testIdentity("Other"), { attempts.incrementAndGet(); true }) { socket -> socket.startHandshake() }.use { other ->
+            macNamed("Mac").use { mac ->
+                var found = emptyList<HostPort>()
+                val stray = HostPort("127.0.0.1", other.port, Endpoint.Kind.LAN)
+                val client = SyncClient(phone, hello, scope, discover = { found }, isAnotherMac = { it.contentEquals(other.identity.fingerprint) })
+                val reported = CopyOnWriteArrayList<HostPort>()
+                val problems = CopyOnWriteArrayList<ConnectionProblem>()
+                val watchers = listOf(
+                    scope.launch(Dispatchers.Unconfined) { client.foreignEndpoints.collect { reported += it } },
+                    scope.launch(Dispatchers.Unconfined) { client.state.collect { (it as? SyncClient.State.Waiting)?.problem?.let(problems::add) } },
+                )
+                client.start(MacTarget("mac", "Mac", mac.identity.fingerprint, listOf(stray)))
+                // Every further attempt has no address at all, and the backoff is the usual one, not a quarter of an hour.
+                val waiting = withTimeout(10_000) { client.state.first { it is SyncClient.State.Waiting && it.error == "no known address for the Mac" } }
+                assertTrue(assertIs<SyncClient.State.Waiting>(waiting).retryInMs < 5_000)
+                assertEquals(listOf(stray), reported.toList())
+                found = listOf(HostPort("127.0.0.1", mac.port, Endpoint.Kind.BONJOUR))
+                client.reconnectNow()
+                withTimeout(10_000) { client.state.first { (it as? SyncClient.State.Connected)?.peer?.deviceName == "Mac" } }
+                assertEquals(emptyList(), problems.toList())
+                watchers.forEach { it.cancel() }
+                client.stop()
+            }
+        }
+    }
+
+    /** One address went to the other Mac, but at the remaining one there's somebody nobody knows. */
+    @Test
+    fun anUnknownCertificateIsStillAProblem() = runBlocking {
+        ScriptedMac(testIdentity("Other"), { true }) { socket -> socket.startHandshake() }.use { other ->
+            ScriptedMac(testIdentity("Reinstalled"), { true }) { socket -> socket.startHandshake() }.use { changed ->
+                val client = SyncClient(phone, hello, scope, isAnotherMac = { it.contentEquals(other.identity.fingerprint) })
+                val addresses = listOf(other, changed).map { HostPort("127.0.0.1", it.port, Endpoint.Kind.LAN) }
+                client.start(MacTarget("mac", "Mac", testIdentity("Mac").fingerprint, addresses))
+                val waiting = withTimeout(10_000) { client.state.first { (it as? SyncClient.State.Waiting)?.problem != null } }
+                assertEquals(ConnectionProblem.MAC_IDENTITY_CHANGED, assertIs<SyncClient.State.Waiting>(waiting).problem)
+                assertTrue(waiting.retryInMs > 60_000)
+                client.stop()
+            }
+        }
+    }
+
+    /** The phone's screen goes off and on again: the loop that was stopped must not take the new connection down with it. */
+    @Test
+    fun stoppingAndStartingLeavesOneLivingConnection() = runBlocking {
+        val open = AtomicInteger()
+        val most = AtomicInteger()
+        ScriptedMac(testIdentity("Mac"), { true }) { socket ->
+            val input = DataInputStream(socket.inputStream)
+            Frame.read(input)
+            val now = open.incrementAndGet()
+            most.updateAndGet { maxOf(it, now) }
+            try {
+                socket.send(Message.HelloMsg(Hello("test", "mac", "Mac", platform = Platform.MACOS)))
+                while (true) Frame.read(input)
+            } finally {
+                open.decrementAndGet()
+            }
+        }.use { mac ->
+            val client = SyncClient(phone, hello, scope)
+            repeat(40) { i ->
+                client.start(mac.target("Mac", "mac"))
+                // At any point: before, during and after the handshake.
+                if (i % 4 == 0) withTimeout(10_000) { client.state.first { it is SyncClient.State.Connected } } else delay(i % 10L)
+                client.stop()
+                assertEquals(SyncClient.State.Idle, client.state.value)
+            }
+            delay(200)
+            assertEquals(SyncClient.State.Idle, client.state.value)
+            client.start(mac.target("Mac", "mac"))
+            withTimeout(10_000) { client.state.first { it is SyncClient.State.Connected } }
+            val states = CopyOnWriteArrayList<SyncClient.State>()
+            val watcher = scope.launch { client.state.collect { states += it } }
+            delay(700)
+            assertEquals(1, states.size, "$states")
+            assertEquals(1, open.get())
+            assertTrue(most.get() <= 2, "${most.get()} connections at once")
+            watcher.cancel()
+            client.stop()
+        }
+    }
+
+    /** The loop that was stopped is stuck somewhere, and finishes when the next one has long been started. */
+    @Test
+    fun aLateLoopLeavesTheNewConnectionAlone() = runBlocking {
+        val connections = AtomicInteger()
+        ScriptedMac(testIdentity("Mac"), { true }) { socket ->
+            connections.incrementAndGet()
+            socket.send(Message.HelloMsg(Hello("test", "mac", "Mac", platform = Platform.MACOS)))
+            val input = DataInputStream(socket.inputStream)
+            while (true) Frame.read(input)
+        }.use { mac ->
+            val searches = AtomicInteger()
+            val isStuck = CountDownLatch(1)
+            val goOn = CountDownLatch(1)
+            val client = SyncClient(phone, hello, scope, discover = {
+                if (searches.getAndIncrement() == 0) { isStuck.countDown(); goOn.await() }
+                emptyList()
+            })
+            client.start(mac.target("Mac", "mac"))
+            isStuck.await()
+            client.stop()
+            client.start(mac.target("Mac", "mac"))
+            delay(300)
+            goOn.countDown()
+            withTimeout(10_000) { client.state.first { it is SyncClient.State.Connected } }
+            delay(300)
+            assertIs<SyncClient.State.Connected>(client.state.value)
+            assertEquals(1, connections.get())
+            client.stop()
+        }
+    }
+
+    /** However busy the connection was, nothing it still had to say may bring it back to life in the app's eyes. */
+    @Test
+    fun stoppedMeansStopped() = runBlocking {
+        ScriptedMac(testIdentity("Mac"), { true }) { socket ->
+            Frame.read(DataInputStream(socket.inputStream))
+            while (true) socket.send(Message.HelloMsg(Hello("test", "mac", "Mac", platform = Platform.MACOS)))
+        }.use { mac ->
+            val client = SyncClient(phone, hello, scope)
+            repeat(10) {
+                client.start(mac.target("Mac", "mac"))
+                withTimeout(10_000) { client.state.first { it is SyncClient.State.Connected } }
+                delay(20)
+                client.stop()
+                delay(50)
+                assertEquals(SyncClient.State.Idle, client.state.value)
+            }
+        }
+    }
+
+    @Test
+    fun anAckMayBeLateWhileSomethingKeepsComing() {
+        val acks = AckWatch()
+        acks.expect("a", now = 0, transferMs = 1_000)
+        assertEquals(false, acks.isOverdue(16_000, lastReceivedAt = 0))
+        assertEquals(true, acks.isOverdue(16_001, lastReceivedAt = 0))
+        assertEquals(false, acks.isOverdue(16_001, lastReceivedAt = 1_001))
+        assertEquals(false, acks.isOverdue(120_000, lastReceivedAt = 119_999))
+        assertEquals(true, acks.isOverdue(120_001, lastReceivedAt = 120_000)) // not for ever
+        acks.arrived("a")
+        assertEquals(false, acks.isOverdue(500_000, lastReceivedAt = 0))
+        // A clip that takes longer than that to get there has its time.
+        acks.expect("b", now = 0, transferMs = 200_000)
+        assertEquals(false, acks.isOverdue(215_000, lastReceivedAt = 0))
+    }
+
+    private fun connect(mac: ScriptedMac, clock: () -> Long = System::currentTimeMillis) =
+        Session(Tls.connect(phone, "127.0.0.1", mac.port, mac.identity.fingerprint), scope, clock)
+
+    /** Behind a file the pong comes late; without one its absence means that the connection is dead. */
+    @Test
+    fun aProbeAllowsForAMovingFile() = runBlocking {
+        ScriptedMac(testIdentity("Mac"), { true }) { socket ->
+            val input = DataInputStream(socket.inputStream)
+            while (true) Frame.read(input) // and never a pong
+        }.use { mac ->
+            val busy = connect(mac)
+            busy.sendFileData(Message.FileChunkMsg(FilePosition("f", 0), ByteArray(1_000)))
+            delay(200)
+            assertTrue(busy.probe(300))
+            assertTrue(busy.isOpen)
+            busy.close()
+            val idle = connect(mac)
+            assertEquals(false, idle.probe(300))
+            assertEquals(false, idle.isOpen)
+        }
+    }
+
+    /** On a slow link a chunk takes a while. Its bytes are a sign of life long before it's complete. */
+    @Test
+    fun everyByteReceivedCounts() = runBlocking {
+        val now = AtomicLong(1)
+        val sendHalf = CountDownLatch(1)
+        ScriptedMac(testIdentity("Mac"), { true }) { socket ->
+            socket.startHandshake()
+            sendHalf.await()
+            val frame = SynclikoProtocol.encode(Message.FileChunkMsg(FilePosition("f", 0), ByteArray(100_000))).encode()
+            socket.outputStream.write(frame, 0, 50_000)
+            socket.outputStream.flush()
+            Thread.sleep(5_000)
+        }.use { mac ->
+            val session = connect(mac, now::get)
+            now.set(100)
+            sendHalf.countDown()
+            withTimeout(4_000) { while (session.lastReceivedAt != 100L) delay(5) }
+            session.close()
+        }
+    }
+
     /**
      * Interop with the real Swift server. Run `swift run syncliko-probe serve --port 47999` in
      * mac/Packages/SynclikoCore, then: SYNCLIKO_INVITE='<url it prints>' SYNCLIKO_HOST=127.0.0.1 ./gradlew :core:transport:test
      */
     @Test
-    fun interopWithSwiftServer() = runBlocking {
+    fun interopWithSwiftServer() = runBlocking<Unit> {
         val url = System.getProperty("syncliko.invite")
         assumeTrue("set SYNCLIKO_INVITE to run", url != null)
         val invite = PairingInvite.parse(url!!)!!
@@ -399,7 +616,8 @@ class TransportTest {
         assertIs<PairOutcome.Paired>(outcome, (outcome as? PairOutcome.Failed)?.detail)
         println("paired with ${outcome.target.name}")
 
-        val client = SyncClient(phone, hello, scope)
+        val folder = Files.createTempDirectory("syncliko-interop").toFile()
+        val client = SyncClient(phone, hello, scope, fileSinks = DiskSinks(folder))
         client.start(outcome.target)
         val connected = withTimeout(10_000) { client.state.first { it is SyncClient.State.Connected } }
         println("connected: $connected")
@@ -407,7 +625,12 @@ class TransportTest {
         println("endpoints from Mac: $endpoints")
         assertTrue(client.send(Clip.text("Hello from Kotlin 🤖 ${System.currentTimeMillis()}", "android-1")))
         assertTrue(client.send(Clip.make(ClipKind.IMAGE, "image/png", ByteArray(700_000) { (it % 247).toByte() }, "android-1")))
-        Thread.sleep(1_000)
+        val file = File(folder, "interop.bin").apply { writeBytes(ByteArray(5_000_000) { (it % 241).toByte() }) }
+        val files = client.files!!
+        files.send(DiskSource(file))
+        val sent = withTimeout(20_000) { files.transfers.first { list -> list.any { it.isOver } } }.single()
+        assertEquals(FileTransfer.State.Finished(null), sent.state)
         client.stop()
+        folder.deleteRecursively()
     }
 }

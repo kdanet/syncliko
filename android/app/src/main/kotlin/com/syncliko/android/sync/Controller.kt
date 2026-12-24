@@ -1,37 +1,37 @@
 package com.syncliko.android.sync
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ClipDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.service.quicksettings.TileService
-import androidx.core.app.NotificationCompat
-import com.syncliko.android.capture.ClipboardTileService
-import com.syncliko.android.capture.CopyAccessibilityService
-import com.syncliko.android.ui.MainActivity
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.syncliko.android.BuildConfig
 import com.syncliko.android.R
 import com.syncliko.android.capture.CaptureEngine
-import com.syncliko.android.core.ClipboardBridge
+import com.syncliko.android.capture.ClipboardTileService
+import com.syncliko.android.capture.CopyAccessibilityService
 import com.syncliko.android.core.ClipContent
+import com.syncliko.android.core.ClipboardBridge
 import com.syncliko.android.core.HistoryItem
 import com.syncliko.android.core.HistoryStore
 import com.syncliko.android.core.KeystoreIdentity
 import com.syncliko.android.core.LocalNetwork
+import com.syncliko.android.core.PairedMac
 import com.syncliko.android.core.Store
+import com.syncliko.android.core.adding
+import com.syncliko.android.core.confirmed
+import com.syncliko.android.core.paired
+import com.syncliko.android.files.FileCenter
 import com.syncliko.protocol.Clip
 import com.syncliko.protocol.Hello
 import com.syncliko.protocol.PairingCode
@@ -39,6 +39,8 @@ import com.syncliko.protocol.PairingInvite
 import com.syncliko.protocol.Platform
 import com.syncliko.protocol.SynclikoProtocol
 import com.syncliko.protocol.toHex
+import com.syncliko.transport.FileSource
+import com.syncliko.transport.HostPort
 import com.syncliko.transport.MacTarget
 import com.syncliko.transport.PairFailure
 import com.syncliko.transport.PairOutcome
@@ -57,13 +59,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.util.concurrent.atomic.AtomicReference
 
 sealed interface PairingState {
     data object Idle : PairingState
@@ -72,15 +77,16 @@ sealed interface PairingState {
     data class Failed(val reason: String) : PairingState
 }
 
-enum class SendResult { SENT, QUEUED, NOTHING, UNSUPPORTED, DUPLICATE, PAUSED, PAUSED_ON_MAC, TOO_LARGE, NOT_PAIRED }
-
-/** Why the connection keeps failing, when it's something the user can fix. */
-enum class ConnectionProblem { NONE, MAC_FORGOT_PHONE, MAC_IDENTITY_CHANGED, PHONE_KEY_BROKEN }
+/** The user is about to pair another Mac, or [replacing] once more. */
+data class AddingMac(val replacing: MacState?)
 
 /** The Syncliko cobalt, for notifications. */
 const val BRAND_COLOR = 0xFF2D4DF2.toInt()
 
-/** App-wide sync logic. One instance, owned by [com.syncliko.android.SynclikoApp]. */
+/**
+ * App-wide sync logic: everything the paired Macs have in common. What's separate for each is in its [MacLink]. One instance,
+ * owned by [com.syncliko.android.SynclikoApp].
+ */
 class Controller(private val context: Context) {
     /** Nothing here may take the app down: it would restart, fail the same way and crash again. */
     private val scope = CoroutineScope(
@@ -93,7 +99,7 @@ class Controller(private val context: Context) {
     private val hello get() = Hello(
         BuildConfig.VERSION_NAME, store.deviceId, store.deviceName, paused = store.syncPaused.takeIf { it }, platform = Platform.ANDROID,
     )
-    private val nsd = NsdDiscovery(context) { store.pairedMac?.deviceId }
+    private val nsd = NsdDiscovery(context, isWanted = { id -> active.any { it.id == id } }, onFound = ::onFound)
 
     private val identity = KeystoreIdentity()
 
@@ -101,45 +107,41 @@ class Controller(private val context: Context) {
     private val receiveLock = context.getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Syncliko:receive").apply { setReferenceCounted(false) }
 
-    private val lazyClient = lazy {
-        SyncClient(
-            identity,
-            hello,
-            scope,
-            discover = { listOfNotNull(nsd.latest) },
-            clock = SystemClock::elapsedRealtime,
-            onFrame = { runCatching { receiveLock.acquire(10_000) } },
-        ).also { observe(it) }
-    }
-    private val client: SyncClient by lazyClient
-    /** The client once sync has started, null before. */
-    private val running: SyncClient? get() = if (lazyClient.isInitialized()) lazyClient.value else null
+    private val _macs = MutableStateFlow(labelled(store.macs.map(::MacState)))
+    /** All paired Macs, in the order they were paired. */
+    val macs: StateFlow<List<MacState>> = _macs.asStateFlow()
+    /** The Macs that are switched on: only these keep the app busy. */
+    val active: List<MacState> get() = _macs.value.filter { it.mac.enabled }
 
-    private val _mac = MutableStateFlow(store.pairedMac)
-    val mac: StateFlow<MacTarget?> = _mac.asStateFlow()
+    /** One per paired Mac, by its id. Changed on the main thread only. */
+    @Volatile private var links: Map<String, MacLink> = emptyMap()
+    /** Those that may be connected. */
+    private val activeLinks: List<MacLink> get() = active.filterNot { it.mac.needsPairing }.mapNotNull { links[it.id] }
 
-    private val _connection = MutableStateFlow<SyncClient.State>(SyncClient.State.Idle)
-    val connection: StateFlow<SyncClient.State> = _connection.asStateFlow()
+    private val _phoneKeyBroken = MutableStateFlow(false)
+    /** Android can't read this phone's key any more, so no Mac can be connected. */
+    val phoneKeyBroken: StateFlow<Boolean> = _phoneKeyBroken.asStateFlow()
 
     private val power = context.getSystemService(PowerManager::class.java)
 
     /** Disconnected on purpose because the screen is off (see [onScreenOff]). */
     private val _dozing = MutableStateFlow(false)
     val dozing: StateFlow<Boolean> = _dozing.asStateFlow()
-    private var doze: kotlinx.coroutines.Job? = null
+    private var doze: Job? = null
 
     private val _hostedByAccessibility = MutableStateFlow(false)
     /** True while the accessibility service, not the foreground service, keeps sync running. */
     val hostedByAccessibility: StateFlow<Boolean> = _hostedByAccessibility.asStateFlow()
-
-    private val _problem = MutableStateFlow(ConnectionProblem.NONE)
-    val problem: StateFlow<ConnectionProblem> = _problem.asStateFlow()
 
     private val _history = MutableStateFlow<List<HistoryItem>>(emptyList())
     val history: StateFlow<List<HistoryItem>> = _history.asStateFlow()
 
     private val _pairing = MutableStateFlow<PairingState>(PairingState.Idle)
     val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
+
+    private val _adding = MutableStateFlow<AddingMac?>(null)
+    /** Set while the screen for pairing one more Mac is open. */
+    val adding: StateFlow<AddingMac?> = _adding.asStateFlow()
 
     /** A pairing link from outside the app (browser, camera) waiting for the user's OK. */
     private val _pendingInvite = MutableStateFlow<PairingInvite?>(null)
@@ -157,35 +159,24 @@ class Controller(private val context: Context) {
     private val _dynamicColor = MutableStateFlow(store.dynamicColor)
     val dynamicColor: StateFlow<Boolean> = _dynamicColor.asStateFlow()
 
+    val files = FileCenter(context, scope, _macs, _paused)
+
+    /**
+     * One thread for every decision about clips, whichever Mac or app they come from: [router], every [Outbox] and writing
+     * a received clip to the clipboard. Two Macs sending at the same moment would otherwise get in each other's way.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val clipThread = Dispatchers.IO.limitedParallelism(1)
+    private val router = ClipRouter(store.deviceId, SystemClock::elapsedRealtime)
+
     val capture = CaptureEngine(
         context,
-        isEnabled = { _autoCapture.value && !_paused.value && _mac.value != null },
+        isEnabled = { _autoCapture.value && !_paused.value && active.isNotEmpty() },
         snapshot = { clipboard.snapshot() },
         isNewCopy = ::isNewCopy,
         convert = { (clipboard.read(it) as? ClipContent.Ready)?.clip },
-        onCaptured = { clip, copiedAt -> send(clip, force = false, copiedAt = copiedAt) },
+        onCaptured = { clip, copiedAt -> scope.launch(clipThread) { send(clip, force = false, copiedAt = copiedAt) } },
     )
-
-    private val echo = EchoGuard()
-    /** The clip on the clipboard as far as we know, for a Mac that asks after reconnecting. */
-    @Volatile private var lastLocal: Clip? = null
-    /** Id of the clip the Mac confirmed last, and when. */
-    @Volatile private var confirmed: Pair<String, Long>? = null
-
-    /** A clip copied while offline (or not acknowledged); sent as soon as we reconnect (if still fresh). */
-    private class Pending(val clip: Clip, val copiedAt: Long) {
-        private val since = SystemClock.elapsedRealtime()
-        val queuedFor: Long get() = SystemClock.elapsedRealtime() - since
-    }
-    private val pending = AtomicReference<Pending?>(null)
-    /** The clip that left the phone last; the Mac's acknowledgement turns "on its way" into "delivered". */
-    @Volatile private var onItsWay: Pending? = null
-    /** Its id, for a sender waiting for a connection to come up. */
-    private val lastSent = MutableStateFlow<String?>(null)
-
-    /** Ids of clips already received. The Mac may offer one again after a reconnect. */
-    private val receivedIds = ArrayDeque<String>()
-    @Volatile private var connectedAt = 0L
 
     /** One thread for everything that touches the history files, so writes land in order. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -195,9 +186,11 @@ class Controller(private val context: Context) {
     private var forgetRemoved: Job? = null
 
     private var pairingJob: Job? = null
+    /** Id of the Mac being paired. Its old connection, if any, would only get in the way. */
+    private var pairingWith: String? = null
 
     init {
-        nsd.onFound = { if (!_dozing.value) running?.reconnectNow() }
+        updateLinks()
         // Screen on/off drives the connection (see onScreenOff). Registered here, not in SyncService,
         // because sync may run without that service.
         ContextCompat.registerReceiver(
@@ -216,19 +209,28 @@ class Controller(private val context: Context) {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         scope.launch {
-            combine(_problem, _hostedByAccessibility) { problem, hosted -> problem.takeIf { hosted } ?: ConnectionProblem.NONE }
-                .distinctUntilChanged()
-                .collect(::showProblemAlert)
+            val alerts = ProblemAlerts(context)
+            combine(_macs, _hostedByAccessibility, _phoneKeyBroken, ::Triple).collect { (macs, hosted, keyBroken) ->
+                alerts.update(macs, hasStatusNotification = !hosted, keyBroken)
+            }
+        }
+        // Files need the foreground service even where the accessibility service keeps the app alive. It stops by itself.
+        scope.launch { files.busy.map { it.isNotEmpty() }.distinctUntilChanged().collect { if (it) ensureRunning() } }
+        scope.launch {
+            _macs.map { macs -> macs.map { Triple(it.label, it.mac.enabled, it.isConnected) } }.distinctUntilChanged().drop(1).collect {
+                runCatching { TileService.requestListeningState(context, ComponentName(context, ClipboardTileService::class.java)) }
+            }
         }
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                if (_mac.value == null || _dozing.value) return
-                // A new default network: the old socket may be bound to a network that's gone.
-                scope.launch { running?.ensureAlive(staleMs = 0) }
+            override fun onAvailable(network: Network): Unit = onMain {
+                if (_dozing.value) return@onMain
+                // A new default network: the old sockets may be bound to a network that's gone.
+                ensureAlive(staleMs = 0)
+                searchForAWhile()
             }
 
             override fun onLost(network: Network) {
-                if (_mac.value != null && !_dozing.value) running?.dropConnection("network lost")
+                if (!_dozing.value) activeLinks.forEach { it.client.dropConnection("network lost") }
             }
         })
         scope.launch(historyThread) {
@@ -237,11 +239,143 @@ class Controller(private val context: Context) {
         }
     }
 
-    val isConnected: Boolean get() = _connection.value is SyncClient.State.Connected
-
     /** Short, human-comparable form of this phone's certificate fingerprint. */
     val phoneFingerprint: String
         get() = runCatching { identity.fingerprint.toHex().take(16).chunked(4).joinToString(" ") }.getOrDefault("—")
+
+    // region Macs
+
+    private fun labelled(macs: List<MacState>): List<MacState> =
+        macs.zip(uniqueNames(macs.map { it.mac.name })) { mac, label -> if (mac.label == label) mac else mac.copy(label = label) }
+
+    /** Every change to the Macs goes through here, from any thread, so what's saved is always what's shown. */
+    @Synchronized
+    private fun changeMacs(change: (List<MacState>) -> List<MacState>) {
+        val before = _macs.value
+        val after = labelled(change(before))
+        _macs.value = after
+        val macs = after.map { it.mac }
+        if (macs != before.map { it.mac }) store.macs = macs
+    }
+
+    private fun changeMac(id: String, change: (MacState) -> MacState) = changeMacs { macs -> macs.map { if (it.id == id) change(it) else it } }
+
+    private fun macState(id: String): MacState? = _macs.value.firstOrNull { it.id == id }
+
+    /** Opens a link for every new Mac and closes those of Macs that are gone. */
+    private fun updateLinks() {
+        val old = links
+        links = _macs.value.associate { it.id to (old[it.id] ?: link(it.mac)) }
+        for (link in old.values.filter { it.id !in links }) {
+            files.remove(link.id)
+            link.close()
+            nsd.forget(link.id)
+        }
+    }
+
+    private fun link(mac: PairedMac): MacLink {
+        val client = SyncClient(
+            identity,
+            hello,
+            scope,
+            discover = { listOfNotNull(nsd.address(mac.id)) },
+            clock = SystemClock::elapsedRealtime,
+            onFrame = { runCatching { receiveLock.acquire(10_000) } },
+            fileSinks = files.sinks,
+            isAnotherMac = { presented -> _macs.value.any { it.id != mac.id && it.mac.target.fingerprint.contentEquals(presented) } },
+        )
+        val outbox = Outbox(
+            mac.id,
+            mac.handledCopyAt,
+            SystemClock::elapsedRealtime,
+            transmit = client::send,
+            pausedThere = { (client.state.value as? SyncClient.State.Connected)?.peer?.paused == true },
+            onHandled = { copiedAt -> changeMac(mac.id) { it.copy(mac = it.mac.copy(handledCopyAt = copiedAt)) } },
+        )
+        return MacLink(mac.id, client, outbox, scope + SupervisorJob(scope.coroutineContext.job) + clipThread).also(::observe)
+    }
+
+    private fun observe(link: MacLink) {
+        val client = link.client
+        client.files?.let { files.add(link.id, it) }
+        link.onEach(client.state) { onState(link, it) }
+        link.onEach(client.clips) { received(it, link) }
+        link.onEach(client.undelivered) {
+            link.outbox.returned(it)
+            flush(link) // it may be connected again already
+        }
+        link.onEach(client.delivered) { id -> delivered(id, link.outbox.acknowledged(id), link) }
+        link.onEach(client.latestRequests) { flush(link) }
+        link.onEach(client.endpoints) { reported ->
+            // Keep what the Mac reports plus anything we learned elsewhere.
+            changeAddresses(link) { known -> (reported + known).distinctBy { it.host to it.port }.take(SyncClient.MAX_ENDPOINTS) }
+        }
+        link.onEach(client.foreignEndpoints) { foreign ->
+            Log.i(TAG, "$foreign belongs to another Mac now")
+            changeAddresses(link) { known -> known.filterNot { it.host == foreign.host && it.port == foreign.port } }
+            nsd.forget(link.id, foreign)
+        }
+    }
+
+    private fun changeAddresses(link: MacLink, change: (List<HostPort>) -> List<HostPort>) =
+        changeMac(link.id) { it.copy(mac = it.mac.copy(target = it.mac.target.copy(endpoints = change(it.mac.target.endpoints)))) }
+
+    private fun onState(link: MacLink, state: SyncClient.State) {
+        val wasConnected = macState(link.id)?.isConnected == true
+        if (state is SyncClient.State.Connected && !wasConnected) link.outbox.connected()
+        changeMac(link.id) { old ->
+            when (state) {
+                is SyncClient.State.Connected -> {
+                    val name = state.peer.deviceName.ifBlank { old.mac.name }
+                    old.copy(mac = old.mac.copy(target = old.mac.target.copy(name = name)), connection = state, problem = ConnectionProblem.NONE)
+                }
+                is SyncClient.State.Waiting -> old.copy(
+                    connection = state,
+                    problem = when (state.problem) {
+                        com.syncliko.transport.ConnectionProblem.MAC_FORGOT_PHONE -> ConnectionProblem.MAC_FORGOT_PHONE
+                        com.syncliko.transport.ConnectionProblem.MAC_IDENTITY_CHANGED -> ConnectionProblem.MAC_IDENTITY_CHANGED
+                        null -> ConnectionProblem.NONE
+                    },
+                )
+                else -> old.copy(connection = state)
+            }
+        }
+        if (state is SyncClient.State.Connected) flush(link)
+        onMain(::updateDiscovery)
+    }
+
+    /** Switches syncing with one Mac on or off; the others go on. */
+    fun setEnabled(id: String, enabled: Boolean): Unit = onMain {
+        val link = links[id]?.takeIf { macState(id)?.mac?.enabled != enabled } ?: return@onMain
+        changeMac(id) { MacState(it.mac.copy(enabled = enabled)) }
+        if (enabled) {
+            Watchdog.schedule(context)
+            ensureRunning()
+            startSync()
+            searchForAWhile()
+        } else {
+            link.client.stop()
+            scope.launch(clipThread) { link.outbox.drop { true } }
+            stopIfAllOff()
+        }
+    }
+
+    fun unpair(id: String): Unit = onMain {
+        // What was meant for one Mac must not reach the next one.
+        macState(id)?.let { store.unpairedCopyAt = maxOf(store.unpairedCopyAt, it.mac.handledCopyAt) }
+        changeMacs { macs -> macs.filterNot { it.id == id } }
+        updateLinks()
+        if (_macs.value.isEmpty()) scope.launch(clipThread) { router.reset(emptyList()) }
+        stopIfAllOff()
+    }
+
+    private fun stopIfAllOff() {
+        if (active.isNotEmpty()) return updateDiscovery()
+        stopSync()
+        context.stopService(SyncService.intent(context))
+    }
+
+    // endregion
 
     // region Lifecycle
     // Everything here runs on the main thread, one step at a time: screen, network, service and pairing events come
@@ -260,16 +394,20 @@ class Controller(private val context: Context) {
      */
     val accessibilityHosted: Boolean get() = CopyAccessibilityService.instance != null
 
-    /** Keeps sync running if paired: directly under the accessibility service, else via [SyncService]. */
+    /**
+     * Whether [SyncService] has something to do. Files need it in any case: they go on with the screen off, when the
+     * accessibility service doesn't keep us alive, and its notification shows how far they are.
+     */
+    val needsService: Boolean get() = !accessibilityHosted || files.isBusy
+
+    /** Keeps sync running if there's a Mac to sync with: directly under the accessibility service, else via [SyncService]. */
     fun ensureRunning(): Unit = onMain {
-        if (_mac.value == null) return@onMain
-        if (accessibilityHosted) {
-            _hostedByAccessibility.value = true
-            if (SyncService.running) context.stopService(SyncService.intent(context))
-            startSync()
-            return@onMain
-        }
-        _hostedByAccessibility.value = false
+        if (active.isEmpty()) return@onMain
+        _hostedByAccessibility.value = accessibilityHosted
+        if (accessibilityHosted) startSync()
+        // If it's still running, it notices by itself that it isn't needed. Stopped from here, it might be starting right now,
+        // and Android would take the app down for that.
+        if (!needsService) return@onMain
         // Android 12+ refuses FGS starts from the background unless the app is exempt from battery
         // optimization (Syncliko asks for that); otherwise the watchdog and the next foreground entry
         // point (app open, tile, share) retry.
@@ -288,21 +426,28 @@ class Controller(private val context: Context) {
         if (!accessibilityHosted) stopSync()
     }
 
+    /** Between [startSync] and [stopSync]. */
+    private var syncing = false
+
     /** Idempotent: safe to call from every service start. */
     fun startSync(): Unit = onMain {
-        val target = _mac.value ?: return@onMain
-        // Connecting to the current Mac while pairing with another one would only get in the way.
-        if (pairingJob != null) return@onMain
+        if (active.isEmpty()) return@onMain
+        syncing = true
         capture.start()
+        val isScreenOn = power.isInteractive
         // Started with the screen off (boot, watchdog, service restart): connect when the screen comes on.
-        if (!power.isInteractive) {
+        // Not in the middle of a file, though: that's what the service was started for.
+        if (!isScreenOn && !files.isBusy) {
             _dozing.value = true
             return@onMain
         }
-        doze?.cancel()
         _dozing.value = false
-        startDiscovery()
-        if (identity.isLoaded) client.start(target) else loadIdentity()
+        if (isScreenOn) doze?.cancel() else if (doze?.isActive != true) onScreenOff()
+        updateDiscovery()
+        if (!identity.isLoaded) return@onMain loadIdentity()
+        for (state in active) {
+            if (state.id != pairingWith && !state.mac.needsPairing) links[state.id]?.client?.start(state.mac.target)
+        }
     }
 
     /** Reads the phone's key, which may take a moment or fail, and carries on with [startSync]. */
@@ -315,18 +460,22 @@ class Controller(private val context: Context) {
             if (failure == null) {
                 keystoreRetryMs = KEYSTORE_RETRY_MS
                 keystoreFailingSince = 0
-                if (_problem.value == ConnectionProblem.PHONE_KEY_BROKEN) _problem.value = ConnectionProblem.NONE
+                _phoneKeyBroken.value = false
                 startSync()
                 return@launch
             }
             Log.w(TAG, "Keystore unavailable, trying again in $keystoreRetryMs ms", failure)
-            val now = SystemClock.elapsedRealtime()
-            if (keystoreFailingSince == 0L) keystoreFailingSince = now
-            // It isn't going to pass: say so instead of "Connecting…" forever. Pairing makes a new key.
-            if (now - keystoreFailingSince >= KEYSTORE_GIVE_UP_MS) _problem.value = ConnectionProblem.PHONE_KEY_BROKEN
+            keyFailed()
             main.postDelayed(retryStart, keystoreRetryMs)
             keystoreRetryMs = (keystoreRetryMs * 2).coerceAtMost(KEYSTORE_MAX_RETRY_MS)
         }
+    }
+
+    private fun keyFailed() {
+        val now = SystemClock.elapsedRealtime()
+        if (keystoreFailingSince == 0L) keystoreFailingSince = now
+        // It isn't going to pass: say so instead of "Connecting…" forever. Pairing makes a new key.
+        if (now - keystoreFailingSince >= KEYSTORE_GIVE_UP_MS) _phoneKeyBroken.value = true
     }
 
     private var identityJob: Job? = null
@@ -336,60 +485,102 @@ class Controller(private val context: Context) {
     private var keystoreFailingSince = 0L
 
     fun stopSync(): Unit = onMain {
+        syncing = false
         doze?.cancel()
         main.removeCallbacks(retryStart)
         identityJob?.cancel()
         identityJob = null
-        running?.stop()
-        nsd.stop()
+        links.values.forEach { it.client.stop() }
+        updateDiscovery()
         capture.stop()
     }
 
-    fun reconnectNow(): Unit = onMain { if (!_dozing.value && _mac.value != null) startSync() }
+    fun reconnectNow(): Unit = onMain {
+        if (_dozing.value || active.isEmpty()) return@onMain
+        startSync()
+        searchForAWhile()
+    }
 
-    /** Screen turned on / phone unlocked: connect (or verify the connection) before the user needs it. */
+    /** Screen turned on / phone unlocked: connect (or verify the connections) before the user needs them. */
     fun onUserPresent(): Unit = onMain {
-        if (_mac.value == null) return@onMain
+        if (active.isEmpty()) return@onMain
         doze?.cancel()
         doze = null
         if (_dozing.value) {
             Log.i(TAG, "screen on: reconnecting")
             startSync()
         } else {
-            scope.launch { running?.ensureAlive() }
+            ensureAlive()
         }
+        searchForAWhile()
     }
+
+    /** All at once: one that takes long to answer doesn't hold up the others. */
+    private fun ensureAlive(staleMs: Long = 60_000) =
+        activeLinks.forEach { link -> scope.launch { link.client.ensureAlive(staleMs) } }
 
     /**
      * Screen off: nobody copies anything and Mac → phone copies are fetched on reconnect (the Mac
      * keeps its latest copy for [SynclikoProtocol.LATEST_MAX_AGE_MS]). So after a short grace period
-     * we close the connection and stop discovery: no keepalives, no reconnect attempts, no multicast
+     * we close the connections and stop discovery: no keepalives, no reconnect attempts, no multicast
      * while the phone sleeps. The grace period avoids reconnecting after a brief screen timeout.
+     *
+     * A file on its way is finished first. It has the same grace period to get a broken connection back.
      */
     fun onScreenOff(): Unit = onMain {
-        if (_mac.value == null || _dozing.value) return@onMain
+        if (active.isEmpty() || _dozing.value) return@onMain
         doze?.cancel()
         doze = scope.launch(Dispatchers.Main) {
-            delay(SCREEN_OFF_GRACE_MS)
+            do {
+                files.busy.first { it.isEmpty() }
+                delay(SCREEN_OFF_GRACE_MS)
+            } while (files.isBusy)
             if (power.isInteractive) return@launch
-            Log.i(TAG, "screen off: closing the connection until the screen is back on")
+            Log.i(TAG, "screen off: closing the connections until the screen is back on")
             _dozing.value = true
-            running?.stop()
-            nsd.stop()
+            links.values.forEach { it.client.stop() }
+            updateDiscovery()
         }
     }
 
-    /** Bonjour only with the local-network permission; otherwise Android 17 shows a picker each time. */
-    private fun startDiscovery() {
-        if (LocalNetwork.isGranted(context)) nsd.start()
+    private var searchUntil = 0L
+    private val endSearch = Runnable { updateDiscovery() }
+
+    /** Something happened that may have brought a missing Mac closer, or the user wants it now. */
+    private fun searchForAWhile() {
+        searchUntil = SystemClock.elapsedRealtime() + SEARCH_MS
+        updateDiscovery()
+    }
+
+    /**
+     * Looks for the missing Macs on the local network: all the time while none is connected, else only for a while. One that
+     * stays at the office mustn't cost a day of multicast at home.
+     */
+    private fun updateDiscovery() {
+        main.removeCallbacks(endSearch)
+        val (connected, missing) = activeLinks.partition { it.isConnected }
+        val left = searchUntil - SystemClock.elapsedRealtime()
+        when {
+            !syncing || _dozing.value || missing.isEmpty() || (connected.isNotEmpty() && left <= 0) -> nsd.stop()
+            // Bonjour only with the local-network permission; otherwise Android 17 shows a picker each time.
+            LocalNetwork.isGranted(context) -> {
+                nsd.start()
+                if (connected.isNotEmpty()) main.postDelayed(endSearch, left)
+            }
+        }
+    }
+
+    private fun onFound(id: String) {
+        val link = links[id] ?: return
+        if (!_dozing.value && !link.isConnected) link.client.reconnectNow()
     }
 
     fun setPaused(paused: Boolean) {
         store.syncPaused = paused
         _paused.value = paused
-        // Paused means paused: a copy still waiting for the Mac doesn't slip out when it shows up.
-        if (paused) dropQueued { true }
-        running?.setPaused(paused)
+        // Paused means paused: a copy still waiting for a Mac doesn't slip out when it shows up.
+        if (paused) scope.launch(clipThread) { router.reset(links.values.map { it.outbox }) }
+        links.values.forEach { it.client.setPaused(paused) }
     }
 
     fun setAutoCapture(enabled: Boolean) {
@@ -411,12 +602,27 @@ class Controller(private val context: Context) {
 
     // region Pairing
 
+    /** Opens the pairing screen, for one more Mac or to pair again with [replacing]. Nothing changes until that succeeds. */
+    fun startAdding(replacing: MacState? = null) {
+        _adding.value = AddingMac(replacing)
+    }
+
+    fun stopAdding() {
+        _adding.value = null
+    }
+
     /** A link from outside the app: never pair silently, ask the user first. */
     fun offerInvite(url: String) {
         val invite = PairingInvite.parse(url) ?: return
         // Android repeats the link that once started the app, for example after an update. It has done its job.
-        if (invite.token.toHex() == store.usedInvite && invite.deviceId == _mac.value?.deviceId) return
+        if (macState(invite.deviceId)?.mac?.usedInvite == invite.token.toHex()) return
         _pendingInvite.value = invite
+    }
+
+    /** The Mac that pairing with [invite] would remove from the list or give a new identity, if any. */
+    fun replacedBy(invite: PairingInvite): MacState? = when (val known = macState(invite.deviceId)) {
+        null -> _adding.value?.replacing?.let { macState(it.id) }
+        else -> known.takeUnless { it.mac.target.fingerprint.contentEquals(invite.fingerprint) }
     }
 
     fun confirmInvite() {
@@ -442,18 +648,11 @@ class Controller(private val context: Context) {
     private fun pair(invite: PairingInvite): Unit = onMain {
         if (pairingJob != null) return@onMain
         _pairing.value = PairingState.Connecting
-        stopSync()
+        pairingWith = invite.deviceId
+        links[invite.deviceId]?.client?.stop()
         pairingJob = scope.launch(Dispatchers.Main) {
             val outcome = try {
-                withContext(Dispatchers.IO) {
-                    // A key that can't be used any more would make every attempt fail. Pairing starts from scratch
-                    // anyway, so this is the moment to replace it.
-                    identity.replaceIfBroken()
-                    val code = PairingCode.make(invite.fingerprint, identity.fingerprint)
-                    SyncClient.pair(identity, hello, invite, scope) {
-                        main.post { if (_pairing.value is PairingState.Connecting) _pairing.value = PairingState.AwaitingConfirmation(invite.deviceName, code) }
-                    }
-                }
+                withContext(Dispatchers.IO) { requestPairing(invite) }
             } catch (e: CancellationException) {
                 throw e // cancelPairing has cleaned up
             } catch (e: Exception) {
@@ -462,13 +661,14 @@ class Controller(private val context: Context) {
             }
             ensureActive()
             pairingJob = null
+            pairingWith = null
+            // With every Mac switched off nobody else tries to read the key and finds out that it's gone for good.
+            if (outcome == null) keyFailed() else keystoreFailingSince = 0
             when (outcome) {
+                null -> _pairing.value = PairingState.Failed(context.getString(R.string.pair_error_key))
                 is PairOutcome.Paired -> {
-                    if (_mac.value?.deviceId != outcome.target.deviceId) forgetClips()
-                    store.pairedMac = outcome.target
-                    store.usedInvite = invite.token.toHex()
-                    _mac.value = outcome.target
-                    _problem.value = ConnectionProblem.NONE
+                    paired(outcome.target, invite)
+                    _adding.value = null
                     _pairing.value = PairingState.Idle
                 }
                 is PairOutcome.Failed -> {
@@ -482,9 +682,45 @@ class Controller(private val context: Context) {
         }
     }
 
+    /** Null if this phone's key can't be read at the moment. */
+    private suspend fun requestPairing(invite: PairingInvite): PairOutcome? {
+        try {
+            prepareKey()
+        } catch (e: Exception) {
+            Log.w(TAG, "no key to pair with", e)
+            return null
+        }
+        val code = PairingCode.make(invite.fingerprint, identity.fingerprint)
+        return SyncClient.pair(identity, hello, invite, scope) {
+            main.post { if (_pairing.value is PairingState.Connecting) _pairing.value = PairingState.AwaitingConfirmation(invite.deviceName, code) }
+        }
+    }
+
+    /**
+     * A key that can't be used any more would make every attempt fail, so pairing is the moment to replace it. But that
+     * means pairing every Mac again, and sometimes a key is gone only for a minute: with Macs to lose, wait until it's certain.
+     */
+    private fun prepareKey() {
+        val replaced = (_macs.value.isEmpty() || _phoneKeyBroken.value) && identity.replaceIfBroken()
+        // At once, not one by one as they turn this phone away.
+        if (replaced) changeMacs { macs -> macs.map { MacState(it.mac.copy(needsPairing = true)) } }
+        identity.load()
+        _phoneKeyBroken.value = false
+    }
+
+    private fun paired(target: MacTarget, invite: PairingInvite) {
+        changeMacs { old ->
+            old.map { it.mac }.paired(target, invite.token.toHex(), _adding.value?.replacing?.id, store.unpairedCopyAt)
+                .map { mac -> old.firstOrNull { it.mac == mac } ?: MacState(mac) }
+        }
+        updateLinks()
+        Watchdog.schedule(context)
+    }
+
     fun cancelPairing(): Unit = onMain {
         pairingJob?.cancel()
         pairingJob = null
+        pairingWith = null
         _pairing.value = PairingState.Idle
         ensureRunning()
         startSync()
@@ -511,277 +747,154 @@ class Controller(private val context: Context) {
         _pairing.value = PairingState.Idle
     }
 
-    fun unpair(): Unit = onMain {
-        pairingJob?.cancel()
-        pairingJob = null
-        stopSync()
-        context.stopService(SyncService.intent(context))
-        store.pairedMac = null
-        _mac.value = null
-        _problem.value = ConnectionProblem.NONE
-        _pairing.value = PairingState.Idle
-        forgetClips()
-    }
-
-    /** What was meant for one Mac must not reach the next one. */
-    private fun forgetClips() {
-        dropQueued { true }
-        echo.reset()
-        nsd.forget()
-    }
-
     // endregion
 
     // region Clipboard
 
-    /** Forgets clips that wait to be sent, or to be sent again. */
-    private fun dropQueued(condition: (Clip) -> Boolean) {
-        pending.get()?.let { if (condition(it.clip)) pending.compareAndSet(it, null) }
-        if (onItsWay?.clip?.let(condition) == true) onItsWay = null
-        if (lastLocal?.let(condition) == true) {
-            lastLocal = null
-            echo.reset() // copied again, it's to be sent after all
-        }
-    }
-
-    /** Asked of the client itself: [connection] follows it with a delay. */
-    private val macIsPaused: Boolean get() = (running?.state?.value as? SyncClient.State.Connected)?.peer?.paused == true
-
-    /** A copy the user just made that hasn't reached the Mac yet, as opposed to whatever has been there for hours. */
+    /** A copy the user just made that some Mac hasn't got yet, as opposed to whatever has been there for hours. */
     private fun isNewCopy(description: ClipDescription): Boolean {
         if (clipboard.isOurs(description)) return false
         val copiedAt = description.timestamp
-        return copiedAt == 0L || (copiedAt != store.handledCopyAt && System.currentTimeMillis() - copiedAt < SynclikoProtocol.LATEST_MAX_AGE_MS)
+        return copiedAt == 0L ||
+            (System.currentTimeMillis() - copiedAt < SynclikoProtocol.LATEST_MAX_AGE_MS && activeLinks.any { !it.outbox.hasCopy(copiedAt) })
     }
 
     /**
      * Sends the current clipboard. Grabs the ClipData on the calling (focused, main) thread and does the
      * conversion — which may read a large image — on a background thread.
      *
-     * @param force the user asked for it, so it goes whatever it is; otherwise only a copy the Mac hasn't got.
+     * @param force the user asked for it, so it goes whatever it is; otherwise only a copy some Mac hasn't got.
      */
-    fun sendCurrentClipboard(force: Boolean = false, onResult: (SendResult) -> Unit = {}) {
-        val data = clipboard.snapshot() ?: return onResult(SendResult.NOTHING)
+    fun sendCurrentClipboard(force: Boolean = false, onResult: (SendReport) -> Unit = {}) {
+        val data = clipboard.snapshot() ?: return onResult(SendReport(SendResult.NOTHING))
         val copiedAt = data.description.timestamp
-        // Opening the app sends what was just copied. Something from hours ago isn't "new" any more, and the Mac may
+        // Opening the app sends what was just copied. Something from hours ago isn't "new" any more, and a Mac may
         // well have a newer copy by now; the button sends anything.
         val isOld = copiedAt != 0L && System.currentTimeMillis() - copiedAt > SEND_ON_OPEN_MAX_AGE_MS
-        val isKnown = copiedAt != 0L && copiedAt in listOf(store.handledCopyAt, onItsWay?.copiedAt, pending.get()?.copiedAt)
-        if (!force && (isOld || isKnown)) return onResult(SendResult.DUPLICATE)
+        if (!force && (isOld || activeLinks.all { it.outbox.hasCopy(copiedAt) })) return onResult(SendReport(SendResult.DUPLICATE))
         scope.launch(Dispatchers.IO) {
-            val result = deliver(clipboard.read(data, includeOurs = force), force, copiedAt)
-            withContext(Dispatchers.Main) { onResult(result) }
+            val report = deliver(clipboard.read(data, includeOurs = force), force, copiedAt)
+            withContext(Dispatchers.Main) { onResult(report) }
         }
     }
 
     /** For content shared to Syncliko: [read] runs in the background, then the clip is sent. */
-    fun share(read: () -> ClipContent, onResult: (SendResult) -> Unit) {
+    fun share(read: () -> ClipContent, onResult: (SendReport) -> Unit) {
         scope.launch(Dispatchers.IO) {
-            val result = deliver(read(), force = true)
-            withContext(Dispatchers.Main) { onResult(result) }
+            val report = deliver(read(), force = true)
+            withContext(Dispatchers.Main) { onResult(report) }
         }
     }
 
-    private suspend fun deliver(content: ClipContent, force: Boolean, copiedAt: Long = 0): SendResult = when (content) {
+    private suspend fun deliver(content: ClipContent, force: Boolean, copiedAt: Long = 0): SendReport = when (content) {
         is ClipContent.Ready -> {
             // Sent on purpose, it's the newest copy, whenever it was made.
             val clip = if (force) Clip(content.clip.header.copy(createdAt = System.currentTimeMillis()), content.clip.content) else content.clip
-            val result = send(clip, force, copiedAt)
-            // Often the connection is just coming up (the app or the screen was off a second ago). Don't call the
-            // Mac offline before it had a chance.
-            val sentAfterAll = result == SendResult.QUEUED && withTimeoutOrNull(CONNECT_PATIENCE_MS) { lastSent.first { it == content.clip.id } } != null
-            when {
-                sentAfterAll -> SendResult.SENT
-                result == SendResult.QUEUED && macIsPaused -> SendResult.PAUSED_ON_MAC
-                else -> result
-            }
+            withContext(clipThread) { send(clip, force, copiedAt) }
         }
-        ClipContent.Ours -> SendResult.DUPLICATE
-        ClipContent.TooLarge -> SendResult.TOO_LARGE
-        ClipContent.Unsupported -> SendResult.UNSUPPORTED
-        ClipContent.Empty -> SendResult.NOTHING
+        ClipContent.Ours -> SendReport(SendResult.DUPLICATE)
+        ClipContent.TooLarge -> SendReport(SendResult.TOO_LARGE)
+        ClipContent.Unsupported -> SendReport(SendResult.UNSUPPORTED)
+        ClipContent.Empty -> SendReport(SendResult.NOTHING)
     }
 
-    /** @param copiedAt the clipboard timestamp of this content, if that's where it's from. */
-    private fun send(clip: Clip, force: Boolean, copiedAt: Long = 0): SendResult {
-        if (_mac.value == null) return SendResult.NOT_PAIRED
-        if (_paused.value) return SendResult.PAUSED
-        val hash = clip.header.sha256
-        val known = _history.value.firstOrNull { it.header.sha256 == hash }
-        if (!force && echo.shouldSuppress(hash)) {
-            if (copiedAt != 0L && known != null && (known.received || known.delivered)) store.handledCopyAt = copiedAt
-            return SendResult.DUPLICATE
+    /**
+     * On [clipThread]. Returns once it's clear what became of the clip at each Mac.
+     *
+     * @param copiedAt the clipboard timestamp of this content, if that's where it's from.
+     */
+    private suspend fun send(clip: Clip, force: Boolean, copiedAt: Long = 0): SendReport {
+        val recipients = active
+        when {
+            _macs.value.isEmpty() -> return SendReport(SendResult.NOT_PAIRED)
+            recipients.isEmpty() -> return SendReport(SendResult.ALL_OFF)
+            _paused.value -> return SendReport(SendResult.PAUSED)
         }
-        if (macIsPaused) {
-            if (known == null) record(clip, received = false, delivered = false)
-            return SendResult.PAUSED_ON_MAC
+        val byOutbox = recipients.mapNotNull { state -> links[state.id]?.let { it.outbox to state } }.toMap()
+        val fates = router.send(clip, copiedAt, force, byOutbox.keys.toList()) {
+            // In Recent at once, as not delivered yet: it may never be, and it was copied all the same. An entry with the
+            // same content that did arrive stays as it is until this one does.
+            val arrivedBefore = _history.value.any { it.header.sha256 == clip.header.sha256 && (it.received || it.delivered) }
+            if (!arrivedBefore) record(HistoryItem.of(clip, from = null), clip)
         }
-        echo.note(hash)
-        lastLocal = clip
-        // In Recent at once, as not delivered yet: it may never be, and it was copied all the same. An entry with the
-        // same content that did arrive stays as it is until this one does.
-        if (known == null || !(known.received || known.delivered)) record(clip, received = false, delivered = false)
-        pending.set(Pending(clip, copiedAt))
-        if (flushPending()) return SendResult.SENT
-        ensureRunning()
-        onMain { if (_dozing.value) onUserPresent() else running?.reconnectNow() }
-        // The connection may have come up in between, and another thread may have been faster to notice.
-        return if (flushPending() || lastSent.value == clip.id) SendResult.SENT else SendResult.QUEUED
+        val waiting = fates.filterValues { it == Fate.WAITING }.keys
+        if (waiting.isNotEmpty()) {
+            wake(waiting.mapNotNull { links[it.macId] })
+            // Often the connection is just coming up (the app or the screen was off a second ago). Don't call a Mac offline
+            // before it had a chance.
+            withTimeoutOrNull(CONNECT_PATIENCE_MS) { waiting.awaitDelivery(clip, someoneHasIt = Fate.SENT in fates.values) }
+        }
+        val reviewed = fates.mapValues { (mac, fate) -> router.review(clip, mac, fate) }
+        // It can't connect until it's paired again, so don't promise that it gets the clip. Home shows what to do.
+        val told = reviewed.filterNot { (mac, fate) -> fate == Fate.WAITING && macState(mac.macId)?.status == MacStatus.NEEDS_PAIRING }
+        return SendReport.of(told.ifEmpty { reviewed }.mapKeys { (mac, _) -> byOutbox.getValue(mac).label })
     }
 
-    /** Sends the waiting clip, if there is one and a connection. Safe to call from any thread, any number of times. */
-    private fun flushPending(): Boolean {
-        if (macIsPaused) return false // stays queued; its hello on resuming brings us back here
-        val next = pending.getAndSet(null) ?: return false
-        if (_paused.value) return false
-        // By how long it has been waiting, not by when it was copied: the user may well send an old copy now.
-        if (next.queuedFor > SynclikoProtocol.LATEST_MAX_AGE_MS) return false
-        onItsWay = next // before sending: the acknowledgement can be faster than the next line
-        if (running?.send(next.clip) != true) {
-            pending.compareAndSet(null, next)
-            return false
-        }
-        lastSent.value = next.clip.id
-        return true
+    /** Waits until [clip] has left for these Macs, or for one, if the others have been away for longer. */
+    private suspend fun Collection<Outbox>.awaitDelivery(clip: Clip, someoneHasIt: Boolean) {
+        combine(map { it.lastSent } + _macs.map { "" }) {
+            val missing = filter { it.lastSent.value != clip.id }
+            missing.isEmpty() || ((someoneHasIt || missing.size < size) && missing.none { macState(it.macId)?.status == MacStatus.CONNECTING })
+        }.first { it }
     }
 
-    /** The Mac has it. */
-    private fun delivered(id: String) {
-        confirmed = id to SystemClock.elapsedRealtime()
-        val clip = onItsWay?.takeIf { it.clip.id == id }
-        if (clip != null) {
-            onItsWay = null
-            if (clip.copiedAt != 0L) store.handledCopyAt = clip.copiedAt
-        }
-        if (clip != null && _history.value.none { it.key == id }) return record(clip.clip, received = false)
+    /** A copy waits for these Macs: see to it that they're looked for. */
+    private fun wake(missing: List<MacLink>) = onMain {
+        if (activeLinks.none { it.isConnected }) ensureRunning()
+        if (_dozing.value) return@onMain onUserPresent()
+        missing.forEach { it.client.reconnectNow() }
+        searchForAWhile()
+    }
+
+    private fun flush(link: MacLink) {
+        if (!_paused.value) link.outbox.flush()
+    }
+
+    /** [link]'s Mac has the clip [id]; [clip] is it, unless a newer one has been sent since. */
+    private fun delivered(id: String, clip: Clip?, link: MacLink) {
+        val name = macState(link.id)?.label ?: return
         scope.launch(historyThread) {
-            if (_history.value.none { it.key == id && !it.delivered }) return@launch
-            _history.update { list -> list.map { if (it.key == id) it.copy(delivered = true) else it } }
+            val header = clip?.takeIf(historyStore::put)?.header
+            _history.update { it.confirmed(id, header, name, System.currentTimeMillis()) }
             historyStore.save(_history.value, removed)
         }
     }
 
-    private fun observe(client: SyncClient) {
-        scope.launch {
-            client.state.collect { state ->
-                val wasConnected = _connection.value is SyncClient.State.Connected
-                if (!wasConnected && state is SyncClient.State.Connected) connectedAt = SystemClock.elapsedRealtime()
-                _connection.value = state
-                if (wasConnected != (state is SyncClient.State.Connected)) {
-                    runCatching { TileService.requestListeningState(context, ComponentName(context, ClipboardTileService::class.java)) }
-                }
-                when (state) {
-                    is SyncClient.State.Connected -> {
-                        _problem.value = ConnectionProblem.NONE
-                        nsd.stop()
-                        flushPending()
-                    }
-                    is SyncClient.State.Waiting -> {
-                        _problem.value = when (state.problem) {
-                            com.syncliko.transport.ConnectionProblem.MAC_FORGOT_PHONE -> ConnectionProblem.MAC_FORGOT_PHONE
-                            com.syncliko.transport.ConnectionProblem.MAC_IDENTITY_CHANGED -> ConnectionProblem.MAC_IDENTITY_CHANGED
-                            null -> ConnectionProblem.NONE
-                        }
-                        startDiscovery()
-                    }
-                    else -> if (_mac.value != null && state !is SyncClient.State.Idle) startDiscovery()
-                }
-            }
-        }
-        scope.launch { client.clips.collect(::received) }
-        scope.launch {
-            client.undelivered.collect { clip ->
-                // Queued again with its original age, so a clip that can't get through isn't tried forever.
-                val unconfirmed = onItsWay?.takeIf { it.clip.id == clip.id } ?: return@collect
-                onItsWay = null
-                pending.compareAndSet(null, unconfirmed)
-            }
-        }
-        scope.launch {
-            client.delivered.collect(::delivered)
-        }
-        scope.launch {
-            client.endpoints.collect { endpoints ->
-                val mac = _mac.value ?: return@collect
-                if (endpoints.isEmpty()) return@collect
-                // Keep what the Mac reports plus anything we learned elsewhere.
-                val merged = (endpoints + mac.endpoints).distinctBy { it.host to it.port }.take(SyncClient.MAX_ENDPOINTS)
-                val updated = mac.copy(endpoints = merged)
-                // Not if the user unpaired or changed the Mac in the meantime.
-                if (updated != mac && _mac.compareAndSet(mac, updated)) store.pairedMac = updated
-            }
-        }
-        scope.launch {
-            client.latestRequests.collect {
-                val clip = lastLocal?.takeIf { it.header.origin == store.deviceId } ?: return@collect
-                if (!_paused.value && System.currentTimeMillis() - clip.header.createdAt < SynclikoProtocol.LATEST_MAX_AGE_MS) {
-                    client.send(clip)
-                }
-            }
-        }
-    }
-
-    private fun received(clip: Clip) {
+    private fun received(clip: Clip, link: MacLink) {
+        val mac = macState(link.id)?.takeIf { it.mac.enabled } ?: return
         if (_paused.value) return
-        // Offered again after a reconnect, or our own clip coming back: applying it would undo whatever was copied since.
-        if (clip.header.origin == store.deviceId || clip.id in receivedIds) return
-        receivedIds.addLast(clip.id)
-        while (receivedIds.size > 32) receivedIds.removeFirst()
-        if (echo.shouldSuppress(clip.header.sha256)) return
-        if (isOlderThanOurs(clip)) {
-            // Both sides copied something while apart. The newer copy wins on both; this one only goes to Recent.
-            record(clip, received = true)
-            return
+        val item = HistoryItem.of(clip, from = mac.label)
+        when (router.receive(clip, link.outbox)) {
+            Incoming.IGNORE -> Unit
+            Incoming.RECENT_ONLY -> record(item, clip)
+            Incoming.TAKE -> {
+                capture.noteOwnWrite(clip.header.sha256)
+                if (clipboard.write(clip)) router.taken(clip, link.outbox)
+                record(item, clip)
+            }
         }
-        capture.noteOwnWrite(clip.header.sha256)
-        if (clipboard.write(clip)) {
-            echo.note(clip.header.sha256)
-            lastLocal = clip
-        }
-        record(clip, received = true)
         runCatching { receiveLock.release() }
-    }
-
-    /**
-     * Whether what the Mac brings along right after reconnecting was copied before our own newest copy. Only then:
-     * the clocks of two devices are good enough to order copies minutes apart, not seconds.
-     */
-    private fun isOlderThanOurs(clip: Clip): Boolean {
-        // Big clips arrive later than they were offered: allow for a slow link.
-        if (SystemClock.elapsedRealtime() - connectedAt > CATCH_UP_MS + clip.content.size / CATCH_UP_BYTES_PER_MS) return false
-        val ours = lastLocal?.header?.takeIf { it.origin == store.deviceId } ?: return false
-        // The Mac had ours before we lost touch, so this was copied after it, whatever the clocks say.
-        if (confirmed?.let { (id, at) -> id == ours.id && at < connectedAt } == true) return false
-        return clip.header.createdAt < ours.createdAt
     }
 
     // endregion
 
+    /** Puts files into a Mac's queue, and sees to it that the Mac is looked for if it's away. */
+    fun sendFiles(id: String, sources: List<FileSource>) {
+        val link = links[id]
+        val queue = link?.client?.files ?: return sources.forEach { it.close() }
+        store.lastFileMac = id
+        sources.forEach(queue::send)
+        if (!link.isConnected) wake(listOf(link))
+    }
+
     // region Recent
 
-    private fun record(clip: Clip, received: Boolean, delivered: Boolean = true) {
+    private fun record(item: HistoryItem, clip: Clip) {
         scope.launch(historyThread) {
             // The content first: an item in the list can always be opened.
             if (!historyStore.put(clip)) return@launch
-            val item = HistoryItem.of(clip, received, delivered)
-            _history.update { list ->
-                val pinned = list.any { it.pinned && it.header.sha256 == clip.header.sha256 }
-                val alreadyDelivered = list.any { it.key == item.key && it.delivered }
-                trim(listOf(item.copy(pinned = pinned, delivered = delivered || alreadyDelivered)) + list.filter { it.header.sha256 != clip.header.sha256 })
-            }
+            _history.update { it.adding(item) }
             historyStore.save(_history.value, removed)
-        }
-    }
-
-    /** Drops the oldest clips past the limits; pinned ones stay. */
-    private fun trim(items: List<HistoryItem>): List<HistoryItem> {
-        var count = 0
-        var bytes = 0L
-        return items.filter { item ->
-            if (item.pinned) return@filter true
-            count++
-            bytes += item.header.size
-            count <= HISTORY_LIMIT && (count == 1 || bytes <= HISTORY_MAX_BYTES)
         }
     }
 
@@ -803,8 +916,9 @@ class Controller(private val context: Context) {
         val batch = _history.value.filter(condition)
         removed = batch
         _history.update { list -> list.filterNot(condition) }
-        // Deleting a copy that hasn't left yet means not sending it either.
-        dropQueued { clip -> batch.any { it.key == clip.id && !it.delivered } }
+        // Deleting a copy that some Mac hasn't got yet means not sending it there either.
+        val contents = batch.mapTo(HashSet()) { it.header.sha256 }
+        scope.launch(clipThread) { router.removed(contents, links.values.map { it.outbox }) }
         saveHistory()
         // Kept a little longer than the message offering to undo. Timed here, not by the message: a rotated screen
         // or a closed app would take that along, and the contents would stay on disk.
@@ -839,81 +953,37 @@ class Controller(private val context: Context) {
     fun imageFile(item: HistoryItem): File? = historyStore.contentFile(item)
 
     /**
-     * Copies a history entry back to the clipboard and to the Mac. [onResult] gets whether it's on the clipboard,
-     * and what happened to it on the way to the Mac.
+     * Copies a history entry back to the clipboard and to the Macs. [onResult] gets whether it's on the clipboard, and if
+     * it isn't, what happened to it on the way to the Macs.
      */
-    fun restore(item: HistoryItem, onResult: (copied: Boolean, SendResult) -> Unit) {
+    fun restore(item: HistoryItem, onResult: (copied: Boolean, SendReport?) -> Unit) {
         scope.launch(Dispatchers.IO) {
             val stored = historyStore.clip(item)
             val clip = stored?.let { Clip.make(it.kind, it.header.mime, it.content, store.deviceId, sensitive = it.header.sensitive) }
-            if (clip != null) capture.noteOwnWrite(clip.header.sha256)
-            val copied = clip != null && clipboard.write(clip)
-            echo.reset()
-            val result = if (clip == null) SendResult.NOTHING else send(clip, force = true)
-            withContext(Dispatchers.Main) { onResult(copied, result) }
+            var copied = false
+            val report = if (clip == null) SendReport(SendResult.NOTHING) else withContext(clipThread) {
+                capture.noteOwnWrite(clip.header.sha256)
+                copied = clipboard.write(clip)
+                // Sending may take a while if a Mac is away.
+                if (copied) scope.launch(Dispatchers.Main) { onResult(true, null) }
+                send(clip, force = true)
+            }
+            if (!copied) withContext(Dispatchers.Main) { onResult(false, report) }
         }
     }
 
     // endregion
 
-    /**
-     * Without the foreground service there's no status notification to carry problems the user must
-     * fix (the Mac forgot this phone, its identity changed), so post a regular one for those.
-     */
-    private fun showProblemAlert(problem: ConnectionProblem) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        if (problem == ConnectionProblem.NONE) {
-            nm.cancel(ALERT_ID)
-            return
-        }
-        nm.createNotificationChannel(
-            NotificationChannel(ALERT_CHANNEL, context.getString(R.string.alert_channel), NotificationManager.IMPORTANCE_DEFAULT),
-        )
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL)
-            .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle(context.getString(R.string.alert_title, _mac.value?.name ?: "Mac"))
-            .setContentText(context.getString(R.string.notif_problem))
-            .setColor(BRAND_COLOR)
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .build()
-        runCatching { nm.notify(ALERT_ID, notification) }
-    }
-
     private companion object {
         const val TAG = "Syncliko"
-        const val ALERT_CHANNEL = "alerts"
-        const val ALERT_ID = 2
         const val SCREEN_OFF_GRACE_MS = 30_000L
-        const val HISTORY_LIMIT = 30
-        const val HISTORY_MAX_BYTES = 200L * 1_048_576
+        const val SEARCH_MS = 30_000L
         const val KEYSTORE_RETRY_MS = 5_000L
         const val KEYSTORE_MAX_RETRY_MS = 10 * 60_000L
         const val KEYSTORE_GIVE_UP_MS = 60_000L
         const val CONNECT_PATIENCE_MS = 2_000L
-        const val CATCH_UP_MS = 5_000L
-        const val CATCH_UP_BYTES_PER_MS = 100
         const val SEND_ON_OPEN_MAX_AGE_MS = 10 * 60_000L
         /** Longer than the longest snackbar (10 s). */
         const val UNDO_MS = 15_000L
-    }
-}
-
-/**
- * Suppresses echoes (content we just sent or received coming back) for a short window only, so a
- * deliberate re-copy of the same text later still syncs.
- */
-private class EchoGuard {
-    @Volatile private var hash: String? = null
-    @Volatile private var at = 0L
-
-    fun shouldSuppress(h: String) = h == hash && SystemClock.elapsedRealtime() - at < 15_000
-    fun note(h: String) {
-        hash = h
-        at = SystemClock.elapsedRealtime()
-    }
-    fun reset() {
-        hash = null
     }
 }

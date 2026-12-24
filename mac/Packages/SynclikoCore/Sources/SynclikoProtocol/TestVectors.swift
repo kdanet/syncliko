@@ -9,6 +9,7 @@ public enum TestVectors {
         let text = Data("Привет, Syncliko! 👋".utf8)
         return [
             ("hello", .hello(Hello(deviceId: "mac-1", deviceName: "MacBook Pro", platform: .macos, appVersion: "0.1.0"))),
+            ("helloFeatures", .hello(Hello(deviceId: "mac-1", deviceName: "MacBook Pro", platform: .macos, appVersion: "0.5.0", paused: false, features: [Feature.files]))),
             ("pairRequest", .pairRequest(PairRequest(token: "AAECAwQFBgcICQoLDA0ODw", deviceId: "android-1", deviceName: "Galaxy S25", platform: .android))),
             ("pairResult", .pairResult(PairResult(accepted: true, deviceId: "mac-1", deviceName: "MacBook Pro"))),
             ("clipText", .clip(ClipHeader(id: clipId, origin: "mac-1", createdAt: createdAt, kind: .text, mime: "text/plain;charset=utf-8", size: text.count, sha256: text.sha256Hex, sensitive: false), text)),
@@ -21,6 +22,14 @@ public enum TestVectors {
                 Endpoint(host: "192.168.1.20", port: 47823, kind: .lan),
                 Endpoint(host: "100.101.102.103", port: 47823, kind: .tailscale),
             ]))),
+            ("fileOffer", .fileOffer(FileOffer(id: clipId, name: "Отчёт 2026/12.pdf", mime: "application/pdf", size: 5_368_709_120))),
+            ("fileOfferUnknownSize", .fileOffer(FileOffer(id: clipId, name: "a.bin", mime: "application/octet-stream", size: nil))),
+            ("fileAccept", .fileAccept(FilePosition(id: clipId, offset: 0))),
+            ("fileChunk", .fileChunk(FilePosition(id: clipId, offset: 4_294_967_296), Data([0x00, 0xFF, 0x7F]))),
+            ("fileProgress", .fileProgress(FilePosition(id: clipId, offset: 4_294_967_299))),
+            ("fileEnd", .fileEnd(FileEnd(id: clipId, size: 5_368_709_120, sha256: text.sha256Hex))),
+            ("fileDone", .fileDone(FileDone(id: clipId))),
+            ("fileCancel", .fileCancel(FileCancel(id: clipId, reason: .noSpace))),
             ("error", .error(ProtocolErrorMessage(code: .unknownType, message: "type 0x42"))),
         ]
     }

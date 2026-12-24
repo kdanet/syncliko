@@ -12,6 +12,8 @@ import kotlinx.serialization.json.Json
 enum class Platform {
     @SerialName("macos") MACOS,
     @SerialName("android") ANDROID,
+    /** One that this version doesn't know. It can still sync. */
+    @SerialName("other") OTHER,
 }
 
 @Serializable
@@ -19,17 +21,27 @@ data class Hello(
     val appVersion: String,
     val deviceId: String,
     val deviceName: String,
+    /** What this device can do beyond the first version of the protocol (see [Feature]). Null from versions before 0.5. */
+    val features: List<String>? = null,
     /** The user paused syncing on that device: it takes no clips for now. Null from versions before 0.4. */
     val paused: Boolean? = null,
-    val platform: Platform,
+    val platform: Platform = Platform.OTHER,
     val protocolVersion: Int = SynclikoProtocol.VERSION,
-)
+) {
+    fun supports(feature: String) = features?.contains(feature) == true
+}
+
+/** Names in [Hello.features]. */
+object Feature {
+    /** Takes files (PROTOCOL.md §7). */
+    const val FILES = "files"
+}
 
 @Serializable
 data class PairRequest(
     val deviceId: String,
     val deviceName: String,
-    val platform: Platform,
+    val platform: Platform = Platform.OTHER,
     val token: String,
 )
 
@@ -107,6 +119,45 @@ data class ProtocolError(
     }
 }
 
+/** "I have a file for you." Offered again with the same id after a reconnect. */
+@Serializable
+data class FileOffer(
+    val id: String,
+    val mime: String,
+    val name: String,
+    /** Unknown for some sources. */
+    val size: Long? = null,
+)
+
+/** A place in a file. As fileAccept and fileProgress: the bytes the receiver has; as fileChunk: where the payload goes. */
+@Serializable
+data class FilePosition(val id: String, val offset: Long)
+
+@Serializable
+data class FileEnd(
+    val id: String,
+    /** Of the whole file, however many connections it took. */
+    val sha256: String,
+    val size: Long,
+)
+
+@Serializable
+data class FileDone(val id: String)
+
+@Serializable
+data class FileCancel(
+    val id: String,
+    /** Unknown reasons from newer versions decode as FAILED: the transfer ends all the same. */
+    val reason: Reason = Reason.FAILED,
+) {
+    @Serializable
+    enum class Reason {
+        @SerialName("cancelled") CANCELLED,
+        @SerialName("noSpace") NO_SPACE,
+        @SerialName("failed") FAILED,
+    }
+}
+
 @Serializable
 internal class EmptyHeader
 
@@ -132,6 +183,17 @@ sealed interface Message {
     data class PongMsg(val ping: Ping) : Message { override val type get() = FrameType.PONG }
     data object RequestLatest : Message { override val type get() = FrameType.REQUEST_LATEST }
     data class EndpointsMsg(val endpoints: Endpoints) : Message { override val type get() = FrameType.ENDPOINTS }
+    data class FileOfferMsg(val offer: FileOffer) : Message { override val type get() = FrameType.FILE_OFFER }
+    data class FileAcceptMsg(val position: FilePosition) : Message { override val type get() = FrameType.FILE_ACCEPT }
+    class FileChunkMsg(val position: FilePosition, val data: ByteArray) : Message {
+        override val type get() = FrameType.FILE_CHUNK
+        override fun equals(other: Any?) = other is FileChunkMsg && position == other.position && data.contentEquals(other.data)
+        override fun hashCode() = position.hashCode() * 31 + data.contentHashCode()
+    }
+    data class FileEndMsg(val end: FileEnd) : Message { override val type get() = FrameType.FILE_END }
+    data class FileProgressMsg(val position: FilePosition) : Message { override val type get() = FrameType.FILE_PROGRESS }
+    data class FileDoneMsg(val done: FileDone) : Message { override val type get() = FrameType.FILE_DONE }
+    data class FileCancelMsg(val cancel: FileCancel) : Message { override val type get() = FrameType.FILE_CANCEL }
     data class ErrorMsg(val error: ProtocolError) : Message { override val type get() = FrameType.ERROR }
 }
 
@@ -145,6 +207,11 @@ object SynclikoProtocol {
     const val ALPN = "syncliko/1"
     const val CHUNK_SIZE = 262_144
     const val MAX_CLIP_SIZE = 20 * 1_048_576
+    /**
+     * How far a sender of a file may run ahead of what the receiver has written: the most that a clip or a pong may
+     * have to wait behind.
+     */
+    const val FILE_WINDOW = 2 * 1_048_576
     const val LATEST_MAX_AGE_MS = 120_000L
     const val PING_INTERVAL_MS = 45_000L
     const val IDLE_TIMEOUT_MS = 120_000L
@@ -171,6 +238,13 @@ object SynclikoProtocol {
             is Message.PongMsg -> Frame(t, h(Ping.serializer(), message.ping))
             Message.RequestLatest -> Frame(t, h(EmptyHeader.serializer(), EmptyHeader()))
             is Message.EndpointsMsg -> Frame(t, h(Endpoints.serializer(), message.endpoints))
+            is Message.FileOfferMsg -> Frame(t, h(FileOffer.serializer(), message.offer))
+            is Message.FileAcceptMsg -> Frame(t, h(FilePosition.serializer(), message.position))
+            is Message.FileChunkMsg -> Frame(t, h(FilePosition.serializer(), message.position), message.data)
+            is Message.FileEndMsg -> Frame(t, h(FileEnd.serializer(), message.end))
+            is Message.FileProgressMsg -> Frame(t, h(FilePosition.serializer(), message.position))
+            is Message.FileDoneMsg -> Frame(t, h(FileDone.serializer(), message.done))
+            is Message.FileCancelMsg -> Frame(t, h(FileCancel.serializer(), message.cancel))
             is Message.ErrorMsg -> Frame(t, h(ProtocolError.serializer(), message.error))
         }
     }
@@ -194,6 +268,13 @@ object SynclikoProtocol {
             FrameType.PONG -> Message.PongMsg(d(Ping.serializer()))
             FrameType.REQUEST_LATEST -> Message.RequestLatest
             FrameType.ENDPOINTS -> Message.EndpointsMsg(d(Endpoints.serializer()))
+            FrameType.FILE_OFFER -> Message.FileOfferMsg(d(FileOffer.serializer()))
+            FrameType.FILE_ACCEPT -> Message.FileAcceptMsg(d(FilePosition.serializer()))
+            FrameType.FILE_CHUNK -> Message.FileChunkMsg(d(FilePosition.serializer()), frame.payload)
+            FrameType.FILE_END -> Message.FileEndMsg(d(FileEnd.serializer()))
+            FrameType.FILE_PROGRESS -> Message.FileProgressMsg(d(FilePosition.serializer()))
+            FrameType.FILE_DONE -> Message.FileDoneMsg(d(FileDone.serializer()))
+            FrameType.FILE_CANCEL -> Message.FileCancelMsg(d(FileCancel.serializer()))
             FrameType.ERROR -> Message.ErrorMsg(d(ProtocolError.serializer()))
         }
     }

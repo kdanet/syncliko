@@ -8,5 +8,35 @@
 	<array>
 		<string>_syncliko._tcp</string>
 	</array>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Syncliko saves files from your phone in Downloads and reads the files you send to it.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Syncliko reads the files you send to your phone.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Syncliko reads the files you send to your phone.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Syncliko reads the files you send to your phone.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Syncliko reads the files you send to your phone.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMessage</key>
+			<string>sendFiles</string>
+			<key>NSPortName</key>
+			<string>$(SYNCLIKO_SERVICE_PORT)</string>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>$(SYNCLIKO_SERVICE_TITLE)</string>
+			</dict>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -43,8 +43,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.syncliko.android.R
-import com.syncliko.android.sync.ConnectionProblem
-import com.syncliko.transport.SyncClient
 
 /** The app's window, which in split screen or a pop-up view is smaller than the screen. */
 @Composable
@@ -147,19 +145,4 @@ fun StatusDot(color: Color, pulsing: Boolean, size: Dp = 10.dp) {
         1f
     }
     Box(Modifier.size(size).alpha(alpha).background(color, CircleShape))
-}
-
-/** What the status card and Settings say about the connection. */
-enum class SyncStatus { CONNECTED, PAUSED, PAUSED_ON_MAC, CONNECTING, OFFLINE, NEEDS_PAIRING }
-
-/**
- * The client alternates between trying and waiting while the Mac is away. That's one state for the user, "offline":
- * only the first attempt shows as connecting, or the card would flip every second.
- */
-fun syncStatus(state: SyncClient.State, paused: Boolean, problem: ConnectionProblem): SyncStatus = when {
-    paused -> SyncStatus.PAUSED
-    state is SyncClient.State.Connected -> if (state.peer.paused == true) SyncStatus.PAUSED_ON_MAC else SyncStatus.CONNECTED
-    problem != ConnectionProblem.NONE -> SyncStatus.NEEDS_PAIRING
-    state is SyncClient.State.Waiting || (state is SyncClient.State.Connecting && state.attempt > 1) -> SyncStatus.OFFLINE
-    else -> SyncStatus.CONNECTING
 }

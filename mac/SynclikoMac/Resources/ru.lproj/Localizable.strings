@@ -152,3 +152,85 @@
 "Last connected %@" = "Последнее подключение: %@";
 "Syncing is paused on this device" = "Синхронизация на нём на паузе";
 "Phones disconnect while their screen is off. If this one is on, check that it’s on the same Wi-Fi or Tailscale and that Syncliko there doesn’t ask to pair again." = "Телефоны отключаются, пока экран выключен. Если экран включён, проверьте, что телефон в той же сети Wi-Fi или в Tailscale и что Syncliko на нём не просит добавить Mac заново.";
+
+/* Quick paste */
+"Quick paste" = "Быстрая вставка";
+"Quick paste: press %@ in any app, pick a clip, and it’s pasted there" = "Быстрая вставка: нажмите %@ в любом приложении и выберите копию — она вставится туда";
+"Paste" = "Вставить";
+"Copied. Press ⌘V to paste" = "Скопировано. Нажмите ⌘V, чтобы вставить";
+"Let Syncliko paste for you" = "Разрешите Syncliko вставлять за вас";
+"Allow…" = "Разрешить…";
+"Privacy & Security → %@: turn on Syncliko" = "Конфиденциальность и безопасность → %@: включите Syncliko";
+"Privacy & Security → %@: click + and add Syncliko" = "Конфиденциальность и безопасность → %@: нажмите «+» и добавьте Syncliko";
+/* The pane's name in macOS 26, 27.0–27.2 and 27.3: exactly as System Settings has it */
+"Accessibility" = "Универсальный доступ";
+"Device Control and Data Access" = "Управление устройством и доступ к данным";
+"System & App Protection Override" = "Обход защиты системы и приложений";
+"No device is paired, so new copies don’t show up here." = "Ни одно устройство не добавлено, новые копии здесь не появляются.";
+"Syncing is paused, so new copies don’t show up here." = "Синхронизация на паузе, новые копии здесь не появляются.";
+"Allow clipboard access to find everything you copy on this Mac here." = "Разрешите доступ к буферу, чтобы находить здесь всё скопированное на Mac.";
+"Resume" = "Возобновить";
+
+/* Its shortcut */
+"Shortcut" = "Сочетание клавиш";
+"Space" = "Пробел";
+"Off" = "Выключено";
+"Press the keys…" = "Нажмите клавиши…";
+"Click, then press the new shortcut" = "Нажмите сюда, а затем новое сочетание";
+"Turn quick paste off" = "Выключить быструю вставку";
+"Esc keeps the old one, Delete turns it off" = "Esc — оставить прежнее, Delete — выключить";
+"Use ⌘ or ⌃ in it, or a function key" = "Нужна клавиша ⌘ или ⌃ либо функциональная";
+"Apps need this one for editing" = "Оно нужно приложениям для правки текста";
+"macOS didn’t accept this shortcut. Choose another one." = "macOS не приняла это сочетание. Выберите другое.";
+"macOS uses this shortcut for something else." = "macOS использует это сочетание для другого.";
+"⌃⌥ belongs to VoiceOver, so the usual ⌃⌥V is off. Choose another shortcut." = "⌃⌥ — клавиши VoiceOver, поэтому обычное ⌃⌥V выключено. Выберите другое сочетание.";
+"Shows Recent over any app. Pick a clip, and it’s pasted where you’re typing." = "Открывает «Недавние» поверх любого приложения. Выберите копию, и она вставится туда, где вы печатаете.";
+"Shows Recent over any app. Pick a clip, then press ⌘V to paste it." = "Открывает «Недавние» поверх любого приложения. Выберите копию и нажмите ⌘V, чтобы её вставить.";
+
+/* What Recent stores */
+"Recent keeps everything you copy on this Mac, even with no phone around, and what your phone sends. It’s stored on this Mac only, passwords included." = "В «Недавних» хранится всё, что вы копируете на этом Mac, даже когда телефона нет рядом, и всё, что присылает телефон, включая пароли. История хранится только на этом Mac.";
+"Recent keeps what this Mac and your phone send each other. It’s stored on this Mac only, passwords included." = "В «Недавних» хранится всё, что этот Mac и телефон отправляют друг другу, включая пароли. История хранится только на этом Mac.";
+
+/* Set up with Migration Assistant */
+"This Mac was set up from another one" = "Этот Mac настроен по данным другого";
+"This Mac was set up from another one. Add your phone again." = "Этот Mac настроен по данным другого. Добавьте телефон заново.";
+"Two Macs can’t share one Syncliko key, so this one got its own. Add your phone again." = "У каждого Mac должен быть свой ключ Syncliko, поэтому этот получил новый. Добавьте телефон заново.";
+
+/* Files */
+"Files" = "Файлы";
+"Send Files…" = "Отправить файлы…";
+"Cancel All" = "Отменить все";
+"Cancel" = "Отменить";
+"Send Again" = "Отправить снова";
+"Show in Finder" = "Показать в Finder";
+"Remove from List" = "Убрать из списка";
+"Moved or deleted" = "Перемещён или удалён";
+"Preparing…" = "Подготовка…";
+"Queued" = "В очереди";
+"%@ of %@" = "%@ из %@";
+"Waiting for %@. Turn on its screen." = "Ждёт %@. Включите экран устройства.";
+"Waits until you resume syncing" = "Ждёт, пока вы не возобновите синхронизацию";
+"Waits: syncing is paused on %@" = "Ждёт: на %@ синхронизация на паузе";
+"Interrupted" = "Передача прервана";
+"Cancelled on %@" = "Отменено на %@";
+"Not enough space on %@" = "Недостаточно места на %@";
+"Not enough space on this Mac" = "Недостаточно места на этом Mac";
+"The file changed while it was being sent" = "Файл изменился во время отправки";
+"Couldn’t read the file" = "Не удалось прочитать файл";
+"Allow Syncliko to read this folder in Privacy & Security → Files & Folders" = "Разрешите Syncliko читать эту папку: «Конфиденциальность и безопасность» → «Файлы и папки»";
+"Couldn’t zip the folder" = "Не удалось сжать папку в архив";
+"Update Syncliko on %@ to send files to it" = "Чтобы отправлять файлы, обновите Syncliko на %@";
+"Couldn’t send it" = "Не удалось отправить";
+"Couldn’t receive it" = "Не удалось получить";
+
+/* Choosing files and the device for them */
+"Send" = "Отправить";
+"To:" = "Куда:";
+"Choose files or folders to send" = "Выберите файлы или папки для отправки";
+"Choose files or folders to send to %@" = "Выберите файлы или папки для отправки на %@";
+"Send “%@” to" = "Отправить «%@» на";
+"Send %lld files to" = "Отправить файлы (%lld) на";
+
+/* Notifications about files */
+"%lld files" = "Файлов: %lld";
+"Received from %@" = "Получено с %@";

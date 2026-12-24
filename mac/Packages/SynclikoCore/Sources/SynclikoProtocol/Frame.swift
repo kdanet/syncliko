@@ -12,6 +12,13 @@ public enum FrameType: UInt8, Sendable, CaseIterable {
     case pong = 0x21
     case requestLatest = 0x30
     case endpoints = 0x31
+    case fileOffer = 0x40
+    case fileAccept = 0x41
+    case fileChunk = 0x42
+    case fileEnd = 0x43
+    case fileProgress = 0x44
+    case fileDone = 0x45
+    case fileCancel = 0x46
     case error = 0x7F
 }
 

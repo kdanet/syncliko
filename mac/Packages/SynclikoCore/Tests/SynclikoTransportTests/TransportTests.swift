@@ -102,6 +102,20 @@ final class Recorder<E: Sendable>: Sendable {
         _ = try await serverEvents.wait { if case .peerDisconnected = $0 { true } else { nil } }
     }
 
+    /// It's told why, and then the connection is closed, although the server has forgotten about it by then.
+    @Test func removedDeviceIsDisconnected() async throws {
+        let (server, serverEvents, port) = try await startServer(trusted: [clientIdentity.fingerprint])
+        defer { server.stop() }
+        let clientEvents = Recorder<SyncSession.Event>()
+        let client = SyncClient(identity: clientIdentity, hello: phoneHello)
+        try client.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint) { clientEvents.record($0) }
+        _ = try await serverEvents.wait { if case .peerConnected(let p) = $0 { p } else { nil } }
+        server.setTrusted([])
+        let error = try await clientEvents.wait { if case .remoteError(let e) = $0 { e } else { nil } }
+        #expect(error.code == .unauthorized)
+        _ = try await clientEvents.wait { if case .closed = $0 { true } else { nil } }
+    }
+
     @Test func unknownDeviceIsRejectedOutsidePairingWindow() async throws {
         let (server, serverEvents, port) = try await startServer()
         defer { server.stop() }

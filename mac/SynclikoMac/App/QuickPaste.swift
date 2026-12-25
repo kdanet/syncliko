@@ -155,6 +155,7 @@ final class FloatingPanel: NSPanel {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "Syncliko" // for VoiceOver
         isFloatingPanel = true
+        level = .statusBar // above Spotlight and other apps' floating windows
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]

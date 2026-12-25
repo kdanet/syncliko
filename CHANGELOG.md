@@ -4,6 +4,14 @@ Each release on [GitHub Releases](https://github.com/kdanet/syncliko/releases) c
 `Syncliko.apk` (Android) and `SHA256SUMS`. `scripts/release.sh` takes the release notes from the matching section
 below.
 
+## 0.6.1 — unreleased
+
+**Mac**
+
+- What a program puts on the clipboard only for a moment, such as a text expander does to paste, no longer goes to your other
+  devices or to Recent. Passwords still do.
+- The quick paste panel opens above Spotlight and other apps' floating windows.
+
 ## 0.6.0 — 2026-12-25
 
 Everything since 0.4.0; there was no release of 0.5.

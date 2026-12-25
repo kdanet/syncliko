@@ -358,6 +358,28 @@ class TransportTest {
         }
     }
 
+    /** The Mac answers the phone's key for networks with its own, once it has let the phone in: in one more hello. */
+    @Test
+    fun theWayToANetworkComesInARepeatedHello() = runBlocking {
+        val own = Hello("test", "mac", "Mac", platform = Platform.MACOS)
+        ScriptedMac(testIdentity("Mac"), { true }) { socket ->
+            val input = DataInputStream(socket.inputStream)
+            Frame.read(input)
+            socket.send(Message.HelloMsg(own))
+            while (true) (SynclikoProtocol.decode(Frame.read(input)) as? Message.HelloMsg)?.let {
+                if (it.hello.netKey == "phone") socket.send(Message.HelloMsg(own.copy(net = "n", netKey = "mac", netPort = 47833)))
+            }
+        }.use { mac ->
+            val client = SyncClient(phone, hello, scope)
+            client.start(mac.target("Mac", "mac"))
+            withTimeout(10_000) { client.state.first { it is SyncClient.State.Connected } }
+            client.setNetKey("phone")
+            val told = withTimeout(5_000) { client.state.first { (it as? SyncClient.State.Connected)?.peer?.net != null } } as SyncClient.State.Connected
+            assertEquals("mac" to 47833, told.peer.netKey to told.peer.netPort)
+            client.stop()
+        }
+    }
+
     /** A big clip may be cut short by a newer one, but the newest always arrives, and arrives last. */
     @Test
     fun newestClipWins() = runBlocking {

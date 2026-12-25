@@ -103,7 +103,7 @@ private struct FileRow: View {
                 .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, isUnfinished ? 26 : 0) // the Cancel button
+            .padding(.trailing, item.state == .asking ? 52 : isUnfinished ? 26 : 0) // the buttons
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -142,7 +142,10 @@ private struct FileRow: View {
 
     private var actions: some View {
         HStack(spacing: 2) {
-            if isUnfinished {
+            if item.state == .asking {
+                IconAction("Accept", symbol: "checkmark") { files.accept(item) }
+                IconAction("Decline", symbol: "xmark") { withAnimation(.smooth) { files.cancel([item]) } }
+            } else if isUnfinished {
                 IconAction("Cancel", symbol: "xmark") { withAnimation(.smooth) { files.cancel([item]) } }
             } else {
                 if canSendAgain { IconAction("Send Again", symbol: "arrow.clockwise", action: sendAgain) }
@@ -162,7 +165,10 @@ private struct FileRow: View {
             Button("Show in Finder") { files.showInFinder(item) }
         }
         if canSendAgain { Button("Send Again", action: sendAgain) }
-        if isUnfinished {
+        if item.state == .asking {
+            Button("Accept") { files.accept(item) }
+            Button("Decline") { withAnimation(.smooth) { files.cancel([item]) } }
+        } else if isUnfinished {
             Button("Cancel") { withAnimation(.smooth) { files.cancel([item]) } }
         } else {
             Button("Remove from List") { withAnimation(.smooth) { files.remove([item]) } }

@@ -80,7 +80,7 @@ class CaptureEngine(
     private var lastCapturedAt = 0L
     /** Counts captures, so a slow conversion can tell that it's outdated. */
     @Volatile private var captures = 0
-    /** What came from the Mac last, in case a build of Android drops the mark we put on it. */
+    /** What came from another device last, in case a build of Android drops the mark we put on it. */
     @Volatile private var ownWriteHash: String? = null
     @Volatile private var ownWriteAt = 0L
     @Volatile private var ownWriteQuietUntil = 0L
@@ -291,7 +291,7 @@ class CaptureEngine(
     }
 
     /**
-     * We are about to write a clip from the Mac. That write produces the same signals as a user copy
+     * We are about to write a clip from another device. That write produces the same signals as a user copy
      * (Samsung's "Copied" toast, a ClipboardService denial line), so ignore signals for a moment instead
      * of flashing a focus window just to find our own clip.
      */

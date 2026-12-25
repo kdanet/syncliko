@@ -4,13 +4,27 @@ Each release on [GitHub Releases](https://github.com/kdanet/syncliko/releases) c
 `Syncliko.apk` (Android) and `SHA256SUMS`. `scripts/release.sh` takes the release notes from the matching section
 below.
 
-## 0.5.0 — 2026-12-24
+## 0.6.0 — 2026-12-25
 
-**Both apps**
+Everything since 0.4.0; there was no release of 0.5.
+
+**One network for all your devices**
+
+- Any number of Macs and phones share one clipboard. Pair a new device once, with any of yours. The others get to know it
+  from that one, and are told who added it. There is still no account and no server.
+- Update in any order: phones and Macs that are already paired move over by themselves, without pairing again. Until both
+  sides have 0.6 they go on as before.
+- Home and work can stay apart: the phone asks whether a second Mac should share with all your devices or only with the
+  phone. Macs that are already paired with one phone stay apart, too.
+- Removing a device asks whether you no longer use it or lost it. After a loss you see which devices it may have added.
+- Adding and removing devices asks for your fingerprint, face or password.
+- The new network uses P-384 keys.
+
+**Files**
 
 - Files of any type and size, both ways. They go only when you send them, and land in Downloads. A transfer goes on where it
   stopped after a lost connection, can be cancelled on either side, and is checked with SHA-256 at the end. Copying text
-  stays quick while a big file is on its way. Both devices need 0.5.
+  stays quick while a big file is on its way. Both devices need 0.6.
 - A new Files section above Recent shows progress and the last files.
 
 **Mac**
@@ -18,19 +32,22 @@ below.
 - Quick paste: press ⌃⌥V in any app, pick a clip with the arrow keys, ⌘1–⌘9 or a click, or type to search, and it's
   pasted where you were typing. The first time it's only copied, and Syncliko offers to set up the permission that macOS
   wants for pasting; without it you press ⌘V yourself. The shortcut can be changed or turned off in Settings → General.
-- Recent also keeps what you copy while your phone is away, as long as the shortcut is on. Before, it kept only what was
-  sent.
+- Recent also keeps what you copy while your other devices are away, as long as the shortcut is on. Before, it kept only
+  what was sent.
 - Send files with Send Files… in the menu, with Send with Syncliko in Finder's menu (under Services or Quick Actions), or
   by dropping them on the menu bar icon. Folders are sent as a zip.
-- From now on, a Mac set up with Migration Assistant from one that has 0.5 gets an identity of its own. Before, both
+- `syncliko` in Terminal: `copy`, `paste`, `send`, `pair` and more. Settings → General shows how to set it up.
+- From now on, a Mac set up with Migration Assistant from one that has 0.6 gets an identity of its own. Before, both
   answered as the same Mac.
 
 **Android**
 
-- Several Macs. Adding a Mac no longer replaces the one before: a copy on the phone goes to all of them, and a copy on any
-  of them goes to the phone. What you copy on one Mac isn't passed on to the others. Each can be switched off in Settings.
+- Several Macs. Adding a Mac no longer replaces the one before. Each can be switched off in Settings.
 - Send files with Share → Syncliko from any app, or with the Send files button. Received files are in Downloads/Syncliko.
-  Sharing a single image up to 20 MB still puts it on the Mac's clipboard; the button always sends files.
+  Sharing a single image up to 20 MB still puts it on the clipboard of your other devices; the button always sends files.
+- "Send to Mac" is now "Send to my devices".
+- Once a phone and its devices have moved to the new network, images go as PNG or JPEG, so an animated GIF arrives as a
+  still picture.
 - When the Mac had removed the phone and was showing a pairing code, the phone only said it couldn't reach the Mac. Now it
   says that they need to be paired again.
 

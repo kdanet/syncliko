@@ -2,6 +2,7 @@ package com.syncliko.android.core
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.syncliko.network.Identity
 import com.syncliko.transport.DeviceIdentity
 import java.math.BigInteger
 import java.security.KeyPairGenerator
@@ -14,7 +15,7 @@ import java.security.spec.ECGenParameterSpec
 import java.util.Date
 import javax.security.auth.x500.X500Principal
 
-/** Where the phone's key is kept: Android Keystore, or a stand-in for the tests. Everything here may throw. */
+/** Where a key of this phone is kept: Android Keystore, or a stand-in for the tests. Everything here may throw. */
 interface KeyVault {
     /** Null only if there's no key yet; a key that can't be read throws. */
     fun key(): PrivateKey?
@@ -24,21 +25,18 @@ interface KeyVault {
 }
 
 /**
- * The phone's TLS identity, read from [vault] when it's first needed and kept from then on. The Mac pins SHA-256 of the
- * certificate, so a new key means pairing again.
+ * A key by which others know this phone, with its certificate, read from [vault] when it's first needed and kept from then on. A new
+ * one means pairing again.
  *
  * Keystore can fail for a while (early boot, right after an OTA on some Samsungs), so everything here may throw; the
  * next call tries again.
  */
-class KeystoreIdentity(
-    private val vault: KeyVault = AndroidKeyVault,
-    private val pause: () -> Unit = { Thread.sleep(500) },
-) : DeviceIdentity {
+abstract class KeystoreKey(private val vault: KeyVault, /** What the key has to sign with. */ private val algorithm: String, private val pause: () -> Unit) {
     private class Loaded(val key: PrivateKey, val certificate: X509Certificate)
     @Volatile private var loaded: Loaded? = null
 
-    override val privateKey get() = current().key
-    override val certificate get() = current().certificate
+    val privateKey: PrivateKey get() = current().key
+    val certificate: X509Certificate get() = current().certificate
 
     val isLoaded: Boolean get() = loaded != null
 
@@ -47,7 +45,7 @@ class KeystoreIdentity(
     }
 
     /**
-     * Makes a new key if the current one still can't be used after a few tries. Returns whether it did: every Mac has to
+     * Makes a new key if the current one still can't be used after a few tries. Returns whether it did: every device has to
      * be paired again then.
      */
     fun replaceIfBroken(): Boolean {
@@ -76,7 +74,7 @@ class KeystoreIdentity(
         val key = vault.key() ?: throw KeyStoreException("no key")
         val certificate = vault.certificate() ?: throw KeyStoreException("no certificate")
         // Keystore hands out a damaged key without a word, and only signing with it fails.
-        Signature.getInstance("SHA256withECDSA").run {
+        Signature.getInstance(algorithm).run {
             initSign(key)
             update(ByteArray(32))
             sign()
@@ -85,32 +83,45 @@ class KeystoreIdentity(
     }
 }
 
-/** An EC P-256 key that never leaves Android Keystore, with the self-signed certificate Keystore issues for it. */
-private object AndroidKeyVault : KeyVault {
-    private const val ALIAS = "syncliko-identity"
-    private const val PROVIDER = "AndroidKeyStore"
+/** For Macs with Syncliko 0.5 and older, which pin SHA-256 of the certificate: P-256. */
+class KeystoreIdentity(
+    vault: KeyVault = AndroidKeyVault("syncliko-identity", "secp256r1", KeyProperties.DIGEST_SHA256),
+    pause: () -> Unit = { Thread.sleep(500) },
+) : KeystoreKey(vault, "SHA256withECDSA", pause), DeviceIdentity
 
+/** For the networks of protocol 2, where SHA-256 of the public key is who this phone is: P-384. It also signs who was added and removed. */
+class NetworkIdentity(
+    vault: KeyVault = AndroidKeyVault("syncliko-network", "secp384r1", KeyProperties.DIGEST_SHA384),
+    pause: () -> Unit = { Thread.sleep(500) },
+) : KeystoreKey(vault, "SHA384withECDSA", pause), Identity
+
+/** An EC key that never leaves Android Keystore, with the self-signed certificate Keystore issues for it. */
+private class AndroidKeyVault(private val alias: String, private val curve: String, private val digest: String) : KeyVault {
     private val keyStore: KeyStore get() = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
-    override fun key() = keyStore.getKey(ALIAS, null) as PrivateKey?
+    override fun key() = keyStore.getKey(alias, null) as PrivateKey?
 
-    override fun certificate() = keyStore.getCertificate(ALIAS) as? X509Certificate
+    override fun certificate() = keyStore.getCertificate(alias) as? X509Certificate
 
-    override fun delete() = keyStore.deleteEntry(ALIAS)
+    override fun delete() = keyStore.deleteEntry(alias)
 
     override fun generate() {
         val now = System.currentTimeMillis()
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            // TLS signs with SHA-256; Conscrypt may also request raw (NONE) signing of a precomputed digest.
-            .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_NONE)
+        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+            .setAlgorithmParameterSpec(ECGenParameterSpec(curve))
+            // Conscrypt makes the digest for TLS itself and asks for a raw (NONE) signature of it. The other one is for what we sign.
+            .setDigests(digest, KeyProperties.DIGEST_NONE)
             // Without the device name: "Galaxy S24+" isn't valid here ("+" is syntax), and nobody reads it anyway.
-            // The Mac pins the hash and learns the name from the hello message.
+            // The others go by the hash and learn the name from the hello message.
             .setCertificateSubject(X500Principal("CN=Syncliko Android, O=Syncliko"))
             .setCertificateSerialNumber(BigInteger.valueOf(now))
             .setCertificateNotBefore(Date(now - 86_400_000L))
             .setCertificateNotAfter(Date(now + 86_400_000L * 365 * 20))
             .build()
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).apply { initialize(spec) }.generateKeyPair()
+    }
+
+    private companion object {
+        const val PROVIDER = "AndroidKeyStore"
     }
 }

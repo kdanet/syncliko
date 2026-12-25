@@ -23,7 +23,7 @@ fun List<HistoryItem>.confirmed(id: String, header: ClipHeader?, mac: String, no
     if (any { it.key == id }) return map { if (it.key == id) it.reached() else it }
     if (header == null) return this
     val old = firstOrNull { it.header.sha256 == header.sha256 } ?: return this
-    // The very same copy, read from the clipboard once more for a Mac that was away the first time.
+    // The very same copy, read from the clipboard once more for a device that was away the first time.
     if (!old.received && old.header.createdAt == header.createdAt) return map { if (it.key == old.key) it.reached() else it }
     // Copied again. The entry of the last time stayed as it was until now, because that one had arrived.
     val renewed = old.copy(header = header, received = false, from = null, at = now, delivered = true, deliveredTo = listOf(mac))

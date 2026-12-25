@@ -28,12 +28,20 @@ struct SynclikoApp: App {
             }
             return
         }
+        if let folder = AppEnvironment.testFolder {
+            let model = AppModel(testingIn: folder)
+            _model = State(initialValue: model)
+            LocalAPI.shared.start(model)
+            return
+        }
         #endif
         let model = AppModel()
         _model = State(initialValue: model)
         // Set up here rather than from the menu bar item, which may be hidden.
         WindowPresenter.shared.attach(model)
         FileSender.shared.attach(model)
+        Notifier.shared.attach(model)
+        LocalAPI.shared.start(model)
         DispatchQueue.main.async {
             model.quickPaste.start(model)
             model.showWelcomeIfNeeded()
@@ -41,7 +49,7 @@ struct SynclikoApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra(isInserted: $showInMenuBar) {
+        MenuBarExtra(isInserted: AppEnvironment.testFolder == nil ? $showInMenuBar : .constant(false)) {
             MenuView()
                 .environment(model)
         } label: {
@@ -75,6 +83,8 @@ private final class UtilityWindow: NSWindow {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     nonisolated static let showInMenuBarKey = "showInMenuBar"
     private var launchedAtLogin = false
+    /// The command line starts Syncliko this way when it needs it: the user is in the terminal and expects no window.
+    static var isCalledByCommand: Bool { UserDefaults.standard.bool(forKey: "SynclikoQuiet") }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The open-application event carries "launched as login item" when the system starts us at login.
@@ -86,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
-        if Snapshot.directory != nil { return }
+        if Snapshot.directory != nil || AppEnvironment.testFolder != nil { return }
         #endif
         // A Debug build has a port of its own, or a click in Finder could end up in the wrong Syncliko.
         if let services = Bundle.main.object(forInfoDictionaryKey: "NSServices") as? [[String: Any]], let port = services.first?["NSPortName"] as? String {
@@ -94,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         FileDrop.shared.start()
         let shown = UserDefaults.standard.object(forKey: Self.showInMenuBarKey) as? Bool ?? true
-        if !shown, !launchedAtLogin { openedByHand() }
+        if !shown, !launchedAtLogin, !Self.isCalledByCommand { openedByHand() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -150,7 +160,7 @@ final class WindowPresenter {
             }
             tab("General", "gearshape", GeneralSettings())
             tab("Recent", "clock.arrow.circlepath", RecentSettings())
-            tab("Devices", "smartphone", DevicesSettings())
+            tab("Devices", "laptopcomputer.and.iphone", DevicesSettings())
             tab("About", "info.circle", AboutSettings())
             let window = UtilityWindow(contentViewController: tabs)
             // Content runs under the toolbar, as in SwiftUI's own Settings window: the forms inset themselves once.
@@ -185,8 +195,8 @@ final class WindowPresenter {
             window.center()
             NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
                 MainActor.assumeIsolated {
-                    // A request on screen stays answerable from the menu; the phone gives up by itself in 2 minutes.
-                    if model.pendingPairing == nil { model.endPairing() }
+                    // A request on screen stays answerable from the menu; the other device gives up by itself in a few minutes.
+                    if !model.isComparing { model.endPairing() }
                 }
             }
             self.window = window

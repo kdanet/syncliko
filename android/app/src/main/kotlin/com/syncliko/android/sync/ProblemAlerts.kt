@@ -10,28 +10,28 @@ import com.syncliko.android.R
 import com.syncliko.android.ui.MainActivity
 
 /**
- * Notifications about what the user must fix: a Mac that has to be paired again, or this phone's broken key. Only where the
+ * Notifications about what the user must fix: a device that has to be paired again, or this phone's broken key. Only where the
  * status notification doesn't tell about it: there is none while the accessibility service hosts sync, and with
- * several Macs it speaks for the ones that work.
+ * several devices it speaks for the ones that work.
  */
 class ProblemAlerts(private val context: Context) {
     private val notifications = context.getSystemService(NotificationManager::class.java)
-    /** Ids of the Macs with an alert, and [PHONE_KEY]. Null at first: an earlier process may have left some behind. */
+    /** Ids of the devices with an alert, and [PHONE_KEY]. Null at first: an earlier process may have left some behind. */
     private var shown: Set<String>? = null
 
-    fun update(macs: List<MacState>, hasStatusNotification: Boolean, phoneKeyBroken: Boolean) {
-        val before = shown ?: (macs.map { it.id } + PHONE_KEY).toSet()
+    fun update(devices: List<DeviceState>, hasStatusNotification: Boolean, phoneKeyBroken: Boolean) {
+        val before = shown ?: (devices.map { it.id } + PHONE_KEY).toSet()
         val wanted = when {
-            !phoneKeyBroken -> alertedMacs(macs, hasStatusNotification, before)
+            !phoneKeyBroken -> alertedDevices(devices, hasStatusNotification, before)
             hasStatusNotification -> emptySet()
             else -> setOf(PHONE_KEY)
         }
         shown = wanted
         (before - wanted).forEach { notifications.cancel(it, ALERT_ID) }
         for (id in wanted - before) {
-            // The only Mac is lost with the key, so that's what to say.
-            val mac = macs.firstOrNull { it.id == id } ?: macs.singleOrNull()
-            post(id, if (mac != null) context.getString(R.string.alert_title, mac.label) else context.getString(R.string.problem_key_title))
+            // The only device is lost with the key, so that's what to say.
+            val device = devices.firstOrNull { it.id == id } ?: devices.singleOrNull()
+            post(id, if (device != null) context.getString(R.string.alert_title, device.label) else context.getString(R.string.problem_key_title))
         }
     }
 

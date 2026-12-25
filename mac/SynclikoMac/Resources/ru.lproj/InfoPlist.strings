@@ -1,6 +1,6 @@
-"NSLocalNetworkUsageDescription" = "Syncliko подключается к вашему телефону по локальной сети, чтобы синхронизировать буфер обмена.";
-"NSDownloadsFolderUsageDescription" = "Syncliko сохраняет в «Загрузки» файлы с телефона и читает файлы, которые вы на него отправляете.";
-"NSDesktopFolderUsageDescription" = "Syncliko читает файлы, которые вы отправляете на телефон.";
-"NSDocumentsFolderUsageDescription" = "Syncliko читает файлы, которые вы отправляете на телефон.";
-"NSRemovableVolumesUsageDescription" = "Syncliko читает файлы, которые вы отправляете на телефон.";
-"NSNetworkVolumesUsageDescription" = "Syncliko читает файлы, которые вы отправляете на телефон.";
+"NSLocalNetworkUsageDescription" = "Syncliko подключается к вашим устройствам по локальной сети, чтобы синхронизировать буфер обмена.";
+"NSDownloadsFolderUsageDescription" = "Syncliko сохраняет в «Загрузки» файлы с ваших устройств и читает файлы, которые вы на них отправляете.";
+"NSDesktopFolderUsageDescription" = "Syncliko читает файлы, которые вы отправляете на свои устройства.";
+"NSDocumentsFolderUsageDescription" = "Syncliko читает файлы, которые вы отправляете на свои устройства.";
+"NSRemovableVolumesUsageDescription" = "Syncliko читает файлы, которые вы отправляете на свои устройства.";
+"NSNetworkVolumesUsageDescription" = "Syncliko читает файлы, которые вы отправляете на свои устройства.";

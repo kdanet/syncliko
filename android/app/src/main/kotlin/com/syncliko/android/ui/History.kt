@@ -32,7 +32,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -87,7 +87,7 @@ import com.syncliko.android.R
 import com.syncliko.android.core.HistoryItem
 import com.syncliko.android.sync.Controller
 import com.syncliko.android.sync.SendResult
-import com.syncliko.android.sync.macNames
+import com.syncliko.android.sync.deviceNames
 import com.syncliko.protocol.ClipKind
 import com.syncliko.protocol.SynclikoProtocol
 import kotlinx.coroutines.Dispatchers
@@ -102,8 +102,7 @@ class HistoryListState(
     val total: Int,
     val clearable: Boolean,
     val hideSecrets: Boolean,
-    /** With several Macs, captions say which one. */
-    val severalMacs: Boolean,
+    val severalDevices: Boolean,
     val now: LongState,
     val query: String?,
     val onQuery: (String?) -> Unit,
@@ -122,7 +121,7 @@ class HistoryListState(
 fun rememberHistoryList(controller: Controller): HistoryListState {
     val history by controller.history.collectAsStateWithLifecycle()
     val hideSecrets by controller.hideSecrets.collectAsStateWithLifecycle()
-    val macs by controller.macs.collectAsStateWithLifecycle()
+    val devices by controller.devices.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val feedback = LocalFeedback.current
     val messenger = LocalMessenger.current
@@ -166,7 +165,7 @@ fun rememberHistoryList(controller: Controller): HistoryListState {
         total = history.size,
         clearable = history.any { !it.pinned },
         hideSecrets = hideSecrets,
-        severalMacs = macs.size > 1,
+        severalDevices = devices.size > 1,
         now = now,
         query = query,
         onQuery = {
@@ -312,7 +311,7 @@ private fun HistoryCaption(item: HistoryItem, state: HistoryListState) {
         }
         Icon(
             when {
-                item.received -> Icons.Rounded.LaptopMac
+                item.received -> Icons.Rounded.Computer
                 item.delivered -> Icons.Rounded.PhoneAndroid
                 else -> Icons.Rounded.Schedule
             },
@@ -322,13 +321,13 @@ private fun HistoryCaption(item: HistoryItem, state: HistoryListState) {
         )
         val age = now.longValue - item.at
         val where = when {
-            item.received && state.severalMacs && item.from != null -> stringResource(R.string.history_from, item.from)
-            item.received -> stringResource(R.string.history_from_mac)
-            item.delivered && state.severalMacs && item.deliveredTo.isNotEmpty() ->
-                stringResource(R.string.history_to, macNames(LocalContext.current, item.deliveredTo))
-            item.delivered -> stringResource(R.string.history_to_mac)
-            // On its way, or for a Mac to appear.
-            age < SynclikoProtocol.LATEST_MAX_AGE_MS -> stringResource(if (state.severalMacs) R.string.history_waiting_many else R.string.history_waiting)
+            item.received && item.from != null -> stringResource(R.string.history_from, item.from)
+            item.received -> stringResource(R.string.history_received)
+            item.delivered && item.deliveredTo.isNotEmpty() ->
+                stringResource(R.string.history_to, deviceNames(LocalContext.current, item.deliveredTo))
+            item.delivered -> stringResource(R.string.history_sent)
+            // On its way, or for a device to appear.
+            age < SynclikoProtocol.LATEST_MAX_AGE_MS -> stringResource(if (state.severalDevices) R.string.history_waiting_many else R.string.history_waiting)
             else -> stringResource(R.string.history_not_delivered)
         }
         Text("$where · ${timeAgo(item.at, now.longValue)}", style = MaterialTheme.typography.labelMedium, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)

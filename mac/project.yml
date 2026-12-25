@@ -10,8 +10,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "0.6.0"
+    CURRENT_PROJECT_VERSION: "10"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     ENABLE_HARDENED_RUNTIME: YES
@@ -27,6 +27,18 @@ targets:
         product: SynclikoProtocol
       - package: SynclikoCore
         product: SynclikoTransport
+      - package: SynclikoCore
+        product: SynclikoNetwork
+      - package: SynclikoCore
+        product: SynclikoLocal
+      # The command line, in Contents/Helpers. build.sh signs it.
+      - target: SynclikoCommand
+        link: false
+        embed: true
+        codeSign: false
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
       configs:
         # Its own settings, history, key and port (see AppEnvironment): a Debug build running next to the installed
@@ -48,3 +60,19 @@ targets:
         SYNCLIKO_SERVICE_PORT: Syncliko
         SYNCLIKO_SERVICE_TITLE: Send with Syncliko
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # `syncliko`, from the package's sources: Xcode doesn't put a package's programs into an app by itself. The module isn't called like the program,
+  # because on most Macs that is the same file name as the app's module.
+  SynclikoCommand:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Packages/SynclikoCore/Sources/SynclikoCommand
+    dependencies:
+      - package: SynclikoCore
+        product: SynclikoLocal
+    settings:
+      base:
+        PRODUCT_NAME: syncliko
+        PRODUCT_MODULE_NAME: SynclikoCommand
+        PRODUCT_BUNDLE_IDENTIFIER: com.syncliko.command
+        SKIP_INSTALL: YES

@@ -20,9 +20,7 @@ enum PrivateFolder {
 struct DeviceStore {
     private let url: URL
 
-    init() {
-        url = PrivateFolder.make(AppEnvironment.folder).appendingPathComponent("devices.json")
-    }
+    init(_ url: URL = PrivateFolder.make(AppEnvironment.folder).appendingPathComponent("devices.json")) { self.url = url }
 
     func load() -> [PairedDevice] {
         guard let data = try? Data(contentsOf: url) else { return [] }
@@ -104,7 +102,7 @@ struct HistoryStore {
 
     private static func safeName(_ id: String) -> String? {
         // Clip ids come from peers: never let one become a path.
-        id.range(of: #"^[A-Za-z0-9-]{1,64}$"#, options: .regularExpression) != nil ? id : nil
+        id.range(of: #"^[A-Za-z0-9_-]{1,64}$"#, options: .regularExpression) != nil ? id : nil
     }
 
     private static func read(_ url: URL, size: Int) -> Data? {

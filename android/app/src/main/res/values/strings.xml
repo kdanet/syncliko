@@ -1,33 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Syncliko</string>
-    <string name="send_to_mac">Send to Mac</string>
+    <string name="send_to_devices">Send to my devices</string>
 
     <!-- Accessibility service -->
     <string name="accessibility_label">Syncliko automatic sending</string>
-    <string name="accessibility_summary">Sends what you copy to your Mac</string>
-    <string name="accessibility_description">Syncliko watches only for the moment you copy something (a tap on “Copy” or a “Copied” message) and then sends the clipboard to your paired Mac. It doesn’t read or store anything on your screen.</string>
+    <string name="accessibility_summary">Sends what you copy to your other devices</string>
+    <string name="accessibility_description">Syncliko watches only for the moment you copy something (a tap on “Copy” or a “Copied” message) and then sends the clipboard to your paired devices. It doesn’t read or store anything on your screen.</string>
 
     <!-- Onboarding / pairing -->
-    <string name="onb_tagline">Copy on your phone, paste on your Mac — and back.</string>
-    <string name="onb_step1">Open Syncliko in your Mac’s menu bar</string>
-    <string name="onb_step2">Click “Add Device…”</string>
+    <string name="onb_tagline">Copy on your phone, paste on your computer — and back.</string>
+    <string name="onb_step1">Open Syncliko on your computer</string>
+    <string name="onb_step2">Click “Add Device…” there</string>
     <string name="onb_step3">Scan the code with this phone</string>
     <string name="onb_scan">Scan QR code</string>
     <string name="onb_paste">Paste pairing link</string>
-    <string name="pair_connecting">Connecting to your Mac…</string>
+    <string name="pair_connecting">Connecting…</string>
     <string name="pair_confirm_title">Confirm on your Mac</string>
     <string name="pair_confirm_body">Check that %1$s shows the same code, then click “Pair” there.</string>
     <string name="pair_failed_title">Couldn’t pair</string>
     <string name="pair_error_not_code">That isn’t a Syncliko pairing code.</string>
-    <string name="pair_error_scanner">Couldn’t open the QR scanner (%1$s). Scan the code with the Camera app instead, or click “Copy Link” on the Mac, send it to this phone and tap “%2$s”.</string>
-    <string name="pair_error_rejected">Pairing was declined on the Mac.</string>
+    <string name="pair_error_scanner">Couldn’t open the QR scanner (%1$s). Scan the code with the Camera app instead, or copy the link on the computer, send it to this phone and tap “%2$s”.</string>
+    <string name="pair_error_rejected">Pairing was declined on the other device.</string>
     <string name="pair_error_certificate">The Mac’s certificate doesn’t match the QR code. Open a new code on the Mac and try again.</string>
-    <string name="pair_error_unreachable">Can’t reach the Mac. Make sure both devices are on the same Wi-Fi or connected through Tailscale.</string>
+    <string name="pair_error_unreachable">Can’t reach the other device. Make sure both are on the same Wi-Fi or connected through Tailscale.</string>
     <string name="pair_error_key">Android can’t read this phone’s security key at the moment. Try again in a minute.</string>
-    <string name="pair_error_expired">The code has expired or was already used. Open a new code on the Mac.</string>
-    <string name="add_mac">Add a Mac</string>
-    <string name="add_mac_body">Everything you copy on this phone will also go to it.</string>
+    <string name="pair_error_expired">The code has expired or was already used. Open a new code on the other device.</string>
+    <string name="add_device">Add a device</string>
+    <string name="add_device_body">Everything you copy on this phone will also go to it.</string>
     <string name="pair_again_title">Pair with %1$s again</string>
     <string name="action_back">Back</string>
     <string name="action_cancel">Cancel</string>
@@ -47,29 +47,29 @@
     <string name="action_send_clipboard">Send clipboard</string>
     <string name="action_resume">Resume</string>
     <string name="problem_forgot_title">%1$s doesn’t recognize this phone</string>
-    <string name="problem_forgot_body">The phone was probably removed on the Mac. Pair again to continue syncing.</string>
+    <string name="problem_forgot_body">The phone was probably removed there. Pair again to continue syncing.</string>
     <string name="problem_identity_title">%1$s has a new identity</string>
     <string name="problem_identity_body">The Mac’s certificate changed, for example after a reinstall. Pair again to trust it.</string>
     <string name="problem_key_title">This phone’s security key stopped working</string>
     <string name="problem_key_body">Android can no longer read it, for example after a system update. Pair again to make a new one.</string>
-    <string name="problem_key_body_many">Android can no longer read it, for example after a system update. Pair with one of your Macs again to make a new one, and then with the others.</string>
-    <string name="problem_newkey_body">This phone has a new security key, so every Mac has to be paired with it once more.</string>
+    <string name="problem_key_body_many">Android can no longer read it, for example after a system update. Pair with one of your devices again to make a new one, and then with the others.</string>
+    <string name="problem_newkey_body">This phone has a new security key, so it has to be paired once more.</string>
     <string name="action_pair_again">Pair again</string>
 
-    <!-- Several Macs -->
-    <plurals name="macs">
-        <item quantity="one">%1$d Mac</item>
-        <item quantity="other">%1$d Macs</item>
+    <!-- Several devices -->
+    <plurals name="devices">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
     </plurals>
-    <string name="mac_via_wifi">Same Wi-Fi</string>
-    <string name="mac_via_tailscale">Via Tailscale</string>
-    <string name="mac_paused">Paused there</string>
-    <string name="mac_away">Not nearby</string>
-    <string name="mac_needs_pairing">Needs to be paired again</string>
-    <string name="mac_off">Syncing is off</string>
-    <string name="status_none_nearby">No Mac nearby</string>
-    <string name="status_offline_hint_many">Are your Macs awake and on the same Wi-Fi or Tailscale?</string>
-    <string name="status_all_off">Syncing is off for all Macs</string>
+    <string name="device_via_wifi">Same Wi-Fi</string>
+    <string name="device_via_tailscale">Via Tailscale</string>
+    <string name="device_paused">Paused there</string>
+    <string name="device_away">Not nearby</string>
+    <string name="device_needs_pairing">Needs to be paired again</string>
+    <string name="device_off">Syncing is off</string>
+    <string name="status_none_nearby">None of your devices is nearby</string>
+    <string name="status_offline_hint_many">Are they awake and on the same Wi-Fi or Tailscale?</string>
+    <string name="status_all_off">Syncing is off for all devices</string>
     <string name="status_off">Syncing with %1$s is off</string>
 
     <!-- Home: automatic sending -->
@@ -78,12 +78,12 @@
     <string name="auto_state_standard">On</string>
     <string name="auto_state_off">Off</string>
     <string name="auto_state_needs_setup">One step left</string>
-    <string name="auto_body_setup">Allow Syncliko in Accessibility settings, and everything you copy goes to your Mac by itself.</string>
+    <string name="auto_body_setup">Allow Syncliko in Accessibility settings, and everything you copy goes to your other devices by itself.</string>
     <string name="auto_body_off">You can still send with one tap: the selection menu, Share or the tile.</string>
 
     <!-- Home: manual sending -->
     <string name="how_title">Ways to send by hand</string>
-    <string name="how_select">Select text → “Send to Mac”</string>
+    <string name="how_select">Select text → “Send to my devices”</string>
     <string name="how_select_sub">In the menu over selected text</string>
     <string name="how_share">Share → Syncliko</string>
     <string name="how_share_sub">Links, images and files from any app</string>
@@ -94,21 +94,21 @@
     <!-- Home: setup checklist -->
     <string name="setup_title">Finish setup</string>
     <string name="setup_local_network">Allow local network access</string>
-    <string name="setup_local_network_sub">Needed to reach your Mac over Wi-Fi</string>
+    <string name="setup_local_network_sub">Needed to reach your devices over Wi-Fi</string>
     <string name="setup_notifications">Allow notifications</string>
     <string name="setup_notifications_sub">Connection status and a quick send button</string>
     <string name="setup_battery">Keep Syncliko awake</string>
-    <string name="setup_battery_sub">Battery → Unrestricted, so copies from the Mac arrive instantly</string>
+    <string name="setup_battery_sub">Battery → Unrestricted, so copies from other devices arrive instantly</string>
     <string name="setup_battery_sub_samsung">Battery → Unrestricted. Also add Syncliko to “Never sleeping apps” in Battery → Background usage limits</string>
 
     <!-- History -->
     <string name="history_title">Recent</string>
     <string name="history_empty_title">No clips yet</string>
-    <string name="history_empty_body">Copy something on your phone or Mac and it shows up here.</string>
+    <string name="history_empty_body">Copy something on any of your devices and it shows up here.</string>
     <string name="history_just_now">just now</string>
     <string name="history_clear">Clear</string>
-    <string name="history_from_mac">From Mac</string>
-    <string name="history_to_mac">To Mac</string>
+    <string name="history_received">Received</string>
+    <string name="history_sent">Sent</string>
     <string name="history_from">From %1$s</string>
     <string name="history_to">To %1$s</string>
     <string name="history_image">Image · %1$s</string>
@@ -158,11 +158,11 @@
     <string name="sync_enabled">Sync clipboard</string>
     <string name="sync_enabled_sub">Pause to stop sending and receiving</string>
     <string name="send_on_open">Send when I open Syncliko</string>
-    <string name="send_on_open_sub">Opening the app sends a new clipboard to the Mac</string>
+    <string name="send_on_open_sub">Opening the app sends a new clipboard to your devices</string>
     <string name="sec_appearance">Appearance</string>
     <string name="dynamic_color">Wallpaper colors</string>
     <string name="dynamic_color_sub">Use Material You colors instead of Syncliko’s palette</string>
-    <string name="sec_macs">Macs</string>
+    <string name="sec_devices">Your devices</string>
     <string name="conn_addresses">Addresses</string>
     <string name="conn_phone">This phone</string>
     <string name="conn_name">Name</string>
@@ -179,7 +179,7 @@
 
     <!-- Notification / tile -->
     <string name="notif_channel">Clipboard sync</string>
-    <string name="notif_channel_desc">Status of the connection to your Mac. You can turn it off: syncing keeps working.</string>
+    <string name="notif_channel_desc">Status of the connection to your devices. You can turn it off: syncing keeps working.</string>
     <string name="notif_connected">Connected to %1$s</string>
     <string name="notif_connected_tailscale">Connected to %1$s · Tailscale</string>
     <string name="notif_waiting">Waiting for %1$s…</string>
@@ -198,19 +198,19 @@
     <string name="notif_pro_pending">Open Syncliko to resume automatic sending</string>
     <string name="send_too_large">Too large for the clipboard (max 20 MB). Send it as a file</string>
     <string name="invite_title">Pair with %1$s?</string>
-    <string name="invite_body">A pairing link was opened. Continue only if you just showed the pairing code on your own Mac.</string>
+    <string name="invite_body">A pairing link was opened. Continue only if you just showed the pairing code on your own device.</string>
     <string name="invite_title_again">Pair with %1$s again?</string>
     <string name="invite_also">Everything you copy on this phone will also go to %1$s.</string>
     <string name="invite_replace">This replaces %1$s.</string>
     <string name="invite_fingerprint">Mac fingerprint: %1$s</string>
-    <string name="status_offline_hint">Is the Mac awake and on the same Wi-Fi or Tailscale?</string>
+    <string name="status_offline_hint">Is it awake and on the same Wi-Fi or Tailscale?</string>
     <string name="setup_autostart">Allow autostart</string>
     <string name="setup_autostart_sub">%1$s closes background apps. Let Syncliko start and run in the background.</string>
     <string name="setup_restricted">Background use is restricted</string>
     <string name="setup_restricted_sub">Syncliko can’t stay connected. Set battery usage to Unrestricted.</string>
     <string name="advanced_title">For power users</string>
     <string name="a11y_explain_title">What Syncliko can see</string>
-    <string name="a11y_explain_body">Android warns that accessibility apps can see your screen and control the phone. Syncliko only listens for the moment you tap “Copy” or a “Copied” message appears, then reads the clipboard. It doesn’t read text on screen, doesn’t tap anything, and sends data only to your Mac.</string>
+    <string name="a11y_explain_body">Android warns that accessibility apps can see your screen and control the phone. Syncliko only listens for the moment you tap “Copy” or a “Copied” message appears, then reads the clipboard. It doesn’t read text on screen, doesn’t tap anything, and sends data only to your own devices.</string>
     <string name="a11y_step_restricted">App info → ⋮ → Allow restricted settings</string>
     <string name="a11y_step_enable">Accessibility → Installed apps → Syncliko automatic sending → On</string>
     <string name="a11y_stalled">Android stopped the service. Turn it off and on again in Accessibility settings.</string>
@@ -225,15 +225,15 @@
 
     <!-- Pairing problems -->
     <string name="pair_error_not_confirmed">Nobody confirmed on the Mac in time. Open a new code and try again.</string>
-    <string name="pair_error_lost">The connection to the Mac was lost. Try again.</string>
+    <string name="pair_error_lost">The connection was lost. Try again.</string>
     <!-- What happened to a copy -->
     <string name="send_unsupported">Only text and images can be sent from the clipboard</string>
     <string name="share_nothing">Syncliko can’t send this</string>
-    <string name="send_not_paired">Pair Syncliko with your Mac first</string>
-    <string name="send_all_off">Syncing is off for all Macs. Switch one on in Syncliko</string>
-    <string name="send_paused_on_mac">Not sent: syncing is paused on %1$s</string>
-    <string name="status_paused_on_mac">Paused on %1$s</string>
-    <string name="status_paused_on_mac_body">Resume syncing in Syncliko on the Mac</string>
+    <string name="send_not_paired">Add a device in Syncliko first</string>
+    <string name="send_all_off">Syncing is off for all devices. Switch one on in Syncliko</string>
+    <string name="send_paused_there">Not sent: syncing is paused on %1$s</string>
+    <string name="status_paused_there">Paused on %1$s</string>
+    <string name="status_paused_there_body">Resume syncing in Syncliko there</string>
     <!-- Recent -->
     <string name="history_pinned">Pinned</string>
     <string name="history_pin">Pin</string>
@@ -259,10 +259,10 @@
     <string name="state_todo">Not done yet</string>
     <string name="state_expanded">Expanded</string>
     <string name="state_collapsed">Collapsed</string>
-    <string name="setup_notifications_sub_hosted">So Syncliko can tell you when the Mac needs pairing again</string>
+    <string name="setup_notifications_sub_hosted">So Syncliko can tell you when something needs you</string>
     <string name="action_dismiss">Not now</string>
-    <string name="history_waiting">Waiting for the Mac</string>
-    <string name="history_waiting_many">Waiting for your Macs</string>
+    <string name="history_waiting">Waiting for the device</string>
+    <string name="history_waiting_many">Waiting for your devices</string>
     <string name="history_open_failed">No app here can open this link</string>
     <string name="pair_error_already_known">The Mac still has this phone in its list. Remove it there (Settings → Devices), or update Syncliko on the Mac, and try again.</string>
     <!-- Files -->
@@ -270,7 +270,7 @@
     <string name="files_channel_desc">Files on their way, the ones that have arrived, and those that couldn’t be sent</string>
     <string name="action_send_files">Send files</string>
     <string name="action_cancel_all">Cancel all</string>
-    <string name="files_which_mac">Send to which Mac?</string>
+    <string name="files_which_device">Send to which device?</string>
     <string name="files_update_there">Update Syncliko there first</string>
     <plurals name="files_preparing">
         <item quantity="one">Preparing %1$d file…</item>
@@ -288,7 +288,7 @@
         <item quantity="other">%1$d files couldn’t be read</item>
     </plurals>
     <string name="files_no_space_here">Not enough space on this phone</string>
-    <string name="files_update_mac">Update Syncliko on %1$s to send files to it</string>
+    <string name="files_update">Update Syncliko on %1$s to send files to it</string>
     <string name="files_pair_first">Pair with %1$s again first</string>
     <string name="files_allow_notifications">Hear about files that arrive</string>
     <string name="files_allow_notifications_sub">Notifications are off for Syncliko</string>
@@ -302,7 +302,7 @@
     <string name="file_changed">The file changed while it was being sent</string>
     <string name="file_unreadable">The file couldn’t be read</string>
     <string name="file_failed_sending">Something went wrong. Send it again</string>
-    <string name="file_failed_receiving">Something went wrong. Send it again from the Mac</string>
+    <string name="file_failed_receiving">Something went wrong. Send it again from there</string>
     <string name="file_interrupted">Interrupted because Syncliko was closed</string>
     <string name="file_share">Share</string>
     <string name="file_remove">Remove from this list</string>
@@ -317,4 +317,81 @@
         <item quantity="one">%1$d more</item>
         <item quantity="other">%1$d more</item>
     </plurals>
+    <!-- Networks of devices -->
+    <string name="action_continue">Continue</string>
+    <string name="action_accept">Accept</string>
+    <string name="action_decline">Decline</string>
+    <string name="action_remove">Remove</string>
+    <string name="pair_same_code">The same code on %1$s?</string>
+    <plurals name="pair_shared">
+        <item quantity="one">%1$d device will share the clipboard, passwords included.</item>
+        <item quantity="other">%1$d devices will share the clipboard, passwords included.</item>
+    </plurals>
+    <string name="pair_limited">It joins as a server: it gets only what you send to it.</string>
+    <string name="pair_limited_here">This phone will get only what is sent to it.</string>
+    <string name="pair_apart">It won’t share anything with your other devices. Only what you copy on this phone goes to both.</string>
+    <string name="pair_yes">Yes, pair</string>
+    <string name="pair_no">No, cancel</string>
+    <string name="pair_now_there">Now confirm on %1$s</string>
+    <string name="pair_now_there_body">It should show the same code.</string>
+    <string name="pair_choice">Who shares the clipboard with %1$s?</string>
+    <string name="pair_choice_server">Who can send to %1$s?</string>
+    <string name="pair_choice_all">All my devices</string>
+    <string name="pair_choice_with">Together with %1$s</string>
+    <string name="pair_choice_phone">Only this phone</string>
+    <string name="pair_choice_phone_sub">For example, a computer at work</string>
+    <string name="pair_error_busy">The other device is pairing with somebody else. Try again in a minute.</string>
+    <string name="pair_error_suspicious">The codes don’t fit together. Somebody may be in between. Open a new code and try again.</string>
+    <string name="invite_title_new">Add this device?</string>
+    <string name="owner_check">Confirm that it’s you</string>
+    <string name="refused_not_allowed">This phone isn’t allowed to add or remove devices there</string>
+    <string name="refused_full">These devices have been changed too often. Only starting over helps</string>
+    <string name="device_indirect">Through %1$s, when it’s on</string>
+    <string name="device_seen">Last connected %1$s</string>
+    <string name="device_added_by">Added by %1$s</string>
+    <string name="device_added_here">Added by this phone</string>
+    <string name="device_limited">A server: gets only what you send to it</string>
+    <string name="remove_device">Remove %1$s…</string>
+    <string name="remove_title">Remove %1$s?</string>
+    <string name="remove_body">It keeps what it has already received. If it’s paired with other devices separately, for example at work, remove it there as well.</string>
+    <string name="remove_out_of_touch">This phone isn’t connected to any of the others right now, so it may not know what has changed there. Connect first if you can.</string>
+    <string name="remove_unused">No longer used</string>
+    <string name="remove_lost">Lost or stolen…</string>
+    <string name="lost_title">Which of these are yours?</string>
+    <string name="lost_body">Whoever has the device may have added others. What you don’t tick is removed too. Change the passwords you have copied lately.</string>
+    <string name="removed_all_know">Removed. All devices know</string>
+    <string name="removed_unaware">Removed. Still to hear of it: %1$s</string>
+    <string name="removed_elsewhere">%1$s was removed from your devices, so it gets nothing from this phone either</string>
+    <string name="orphans_title">Are these yours?</string>
+    <string name="orphans_body">They were added by a device that has been removed, and get nothing until you say so.</string>
+    <string name="orphans_mine">It’s mine</string>
+    <string name="network_more">If something is wrong</string>
+    <string name="leave">Leave your devices…</string>
+    <string name="leave_named">Leave %1$s…</string>
+    <string name="leave_sub">This phone stops sharing the clipboard with them</string>
+    <string name="leave_title">Stop sharing from this phone?</string>
+    <string name="leave_body">Copies no longer go between this phone and %1$s. To come back it has to be paired again.</string>
+    <string name="leave_action">Leave</string>
+    <string name="start_over">Start over…</string>
+    <string name="start_over_sub">If somebody else controls one of your devices</string>
+    <string name="start_over_title">Start over?</string>
+    <string name="start_over_body">All your devices have to be paired again. Do this if somebody else controls one of them.</string>
+    <string name="start_over_action">Start over</string>
+    <string name="send_offline">%1$s isn’t connected right now. Try again in a moment</string>
+    <string name="files_no_computer">Files go only to computers, and none of them is on your list</string>
+    <string name="file_asking">%1$s wants to send it</string>
+    <string name="notif_file_asking">%1$s wants to send a file</string>
+    <string name="net_channel">Your devices</string>
+    <string name="net_channel_desc">New devices, and servers that send a copy or ask for the clipboard</string>
+    <string name="notif_joined">%1$s was added to your devices</string>
+    <string name="notif_joined_by">Added by %1$s. Not yours? Remove it in Syncliko’s settings</string>
+    <string name="notif_offered">A copy from %1$s</string>
+    <string name="notif_offered_image">Image</string>
+    <string name="asks_title">%1$s asks for the clipboard</string>
+    <string name="asks_body">It’s a server, so it gets nothing unless you agree.</string>
+    <string name="asks_secret">Careful: what you copied last is marked as a password or code.</string>
+    <string name="asks_once">Give it once</string>
+    <string name="asks_ten_minutes">For 10 minutes</string>
+    <string name="asks_no">No</string>
+    <string name="wrong_clock">The clock of %1$s is off by %2$s. Check the time there and here</string>
 </resources>

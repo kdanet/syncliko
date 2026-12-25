@@ -111,6 +111,18 @@ class FramingTest {
         assertEquals(Message.PairRequestMsg(PairRequest("a", "b", Platform.OTHER, "t")), request)
     }
 
+    /** What 0.6 adds for moving on to protocol 2. Older versions don't send it, and overlook it. */
+    @Test
+    fun theWayToANetworkIsOptionalInHello() {
+        val hello = Hello("1", "a", "b", platform = Platform.MACOS)
+        val header = SynclikoProtocol.encode(Message.HelloMsg(hello)).header.decodeToString()
+        assertTrue("net" !in header, header)
+        val moving = hello.copy(net = "bmV0", netKey = "a2V5", netPort = 47833)
+        val frame = SynclikoProtocol.encode(Message.HelloMsg(moving))
+        assertEquals("""{"appVersion":"1","deviceId":"a","deviceName":"b","net":"bmV0","netKey":"a2V5","netPort":47833,"platform":"macos","protocolVersion":1}""", frame.header.decodeToString())
+        assertEquals(Message.HelloMsg(moving), SynclikoProtocol.decode(frame))
+    }
+
     @Test
     fun pausedIsOptionalInHello() {
         val hello = Hello("1", "a", "b", platform = Platform.ANDROID)

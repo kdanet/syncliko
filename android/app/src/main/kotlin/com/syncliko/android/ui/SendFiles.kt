@@ -47,10 +47,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.syncliko.android.R
 import com.syncliko.android.files.FileIntake
 import com.syncliko.android.sync.Controller
-import com.syncliko.android.sync.MacState
-import com.syncliko.android.sync.MacStatus
-import com.syncliko.android.sync.status
-import com.syncliko.android.sync.takesNoFiles
+import com.syncliko.android.sync.DeviceState
+import com.syncliko.android.sync.DeviceStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -98,7 +96,7 @@ private object PickFiles : ActivityResultContracts.OpenMultipleDocuments() {
 private enum class Stage { LOOKING, OPENING, OPEN, HANDLED }
 
 /**
- * Takes files from another app into the queue of a Mac, and asks for the Mac if there are several. The screen that shows this has
+ * Takes files from another app into the queue of a device, and asks for the device if there are several. The screen that shows this has
  * to stay until [onDone], because the right to read the files goes with it. Nothing is visible while there's nothing to ask and
  * it's quick.
  *
@@ -109,8 +107,9 @@ private enum class Stage { LOOKING, OPENING, OPEN, HANDLED }
 fun SendFiles(controller: Controller, uris: List<Uri>, sendAsClip: suspend () -> Boolean = { false }, onDone: (message: String?) -> Unit) {
     val context = LocalContext.current
     val done by rememberUpdatedState(onDone)
-    val macs by controller.macs.collectAsStateWithLifecycle()
-    val targets = remember(macs) { macs.filter { it.mac.enabled }.sortedByDescending { it.id == controller.store.lastFileMac } }
+    val devices by controller.devices.collectAsStateWithLifecycle()
+    // Two phones never connect to each other, and files aren't left with a third device.
+    val targets = remember(devices) { devices.filter { it.enabled && !it.isPhone }.sortedByDescending { it.id == controller.store.lastFileMac } }
     // Not in the saved state either: the next files would go there without a question.
     var chosen by retain { mutableStateOf<String?>(null) }
     var stage by remember { mutableStateOf(Stage.LOOKING) }
@@ -128,18 +127,18 @@ fun SendFiles(controller: Controller, uris: List<Uri>, sendAsClip: suspend () ->
             stage = Stage.HANDLED
             return@LaunchedEffect
         }
-        val refusal = refusal(context, macs.size, targets)
+        val refusal = refusal(context, devices, targets)
         if (refusal != null) return@LaunchedEffect done(refusal)
         if (targets.size == 1) chosen = targets.single().id
         stage = Stage.OPENING
         intake.open()
-        // Not one of them: then it doesn't matter for which Mac.
+        // Not one of them: then it doesn't matter for which device.
         if (intake.failures == uris.size) return@LaunchedEffect done(openingFailure(context, intake))
         stage = Stage.OPEN
         // Not in an effect of its own: that would start only with the next frame, and there is none if the user has left meanwhile.
         val id = snapshotFlow { chosen }.filterNotNull().first()
-        // Often the connection is just coming up (the screen was off a second ago). Don't call a Mac offline before it had a chance.
-        withTimeoutOrNull(CONNECT_PATIENCE_MS) { controller.macs.first { macs -> macs.none { it.id == id && it.status == MacStatus.CONNECTING } } }
+        // Often the connection is just coming up (the screen was off a second ago). Don't call a device offline before it had a chance.
+        withTimeoutOrNull(CONNECT_PATIENCE_MS) { controller.devices.first { controller.device(id)?.status != DeviceStatus.CONNECTING } }
         if (!isCancelled) done(queue(context, controller, id, intake))
     }
 
@@ -149,7 +148,7 @@ fun SendFiles(controller: Controller, uris: List<Uri>, sendAsClip: suspend () ->
     }
     when {
         isCancelled || stage == Stage.HANDLED -> Unit
-        stage != Stage.LOOKING && chosen == null -> MacDialog(targets, onChoose = { chosen = it.id }, onCancel = ::cancel)
+        stage != Stage.LOOKING && chosen == null -> DeviceDialog(targets, onChoose = { chosen = it.id }, onCancel = ::cancel)
         stage != Stage.OPEN && isSlow -> PreparingDialog(uris.size, onCancel = ::cancel)
     }
 }
@@ -157,29 +156,30 @@ fun SendFiles(controller: Controller, uris: List<Uri>, sendAsClip: suspend () ->
 private const val PATIENCE_MS = 1_000L
 private const val CONNECT_PATIENCE_MS = 2_000L
 
-/** Why files can't be sent at all, or null if they can. With several Macs the user finds out while choosing. */
-private fun refusal(context: Context, paired: Int, targets: List<MacState>): String? {
+/** Why files can't be sent at all, or null if they can. With several devices the user finds out while choosing. */
+private fun refusal(context: Context, devices: List<DeviceState>, targets: List<DeviceState>): String? {
     val only = targets.singleOrNull()
     return when {
-        paired == 0 -> context.getString(R.string.send_not_paired)
+        devices.isEmpty() -> context.getString(R.string.send_not_paired)
+        targets.isEmpty() && devices.any { it.enabled } -> context.getString(R.string.files_no_computer)
         targets.isEmpty() -> context.getString(R.string.send_all_off)
-        only?.takesNoFiles == true -> context.getString(R.string.files_update_mac, only.label)
-        only?.status == MacStatus.NEEDS_PAIRING -> context.getString(R.string.files_pair_first, only.label)
+        only?.takesNoFiles == true -> context.getString(R.string.files_update, only.label)
+        only?.status == DeviceStatus.NEEDS_PAIRING -> context.getString(R.string.files_pair_first, only.label)
         else -> null
     }
 }
 
-/** Hands the open files over to the Mac [id], and returns what to tell the user. */
+/** Hands the open files over for the device [id], and returns what to tell the user. */
 private fun queue(context: Context, controller: Controller, id: String, intake: FileIntake): String {
-    val mac = controller.macs.value.firstOrNull { it.id == id } ?: return context.getString(R.string.send_not_paired)
-    if (mac.takesNoFiles) return context.getString(R.string.files_update_mac, mac.label)
+    val device = controller.device(id) ?: return context.getString(R.string.send_not_paired)
+    if (device.takesNoFiles) return context.getString(R.string.files_update, device.label)
     val files = intake.take()
     controller.sendFiles(id, files)
     val result = when {
-        controller.paused.value -> context.getString(R.string.files_paused_here, mac.label)
-        mac.status == MacStatus.PAUSED_THERE -> context.getString(R.string.files_paused_there, mac.label)
-        mac.status == MacStatus.CONNECTED -> context.getString(R.string.files_sending, mac.label)
-        else -> context.resources.getQuantityString(R.plurals.files_waiting, files.size, mac.label)
+        controller.paused.value -> context.getString(R.string.files_paused_here, device.label)
+        device.holdsFiles -> context.getString(R.string.files_paused_there, device.label)
+        device.isConnected -> context.getString(R.string.files_sending, device.label)
+        else -> context.resources.getQuantityString(R.plurals.files_waiting, files.size, device.label)
     }
     return listOfNotNull(result, openingFailure(context, intake)).joinToString(". ")
 }
@@ -192,28 +192,28 @@ private fun openingFailure(context: Context, intake: FileIntake): String? = when
 }
 
 @Composable
-private fun MacDialog(macs: List<MacState>, onChoose: (MacState) -> Unit, onCancel: () -> Unit) = AlertDialog(
+private fun DeviceDialog(devices: List<DeviceState>, onChoose: (DeviceState) -> Unit, onCancel: () -> Unit) = AlertDialog(
     onDismissRequest = onCancel,
-    title = { Text(stringResource(R.string.files_which_mac)) },
+    title = { Text(stringResource(R.string.files_which_device)) },
     text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            for (mac in macs) {
-                val isAble = !mac.takesNoFiles && mac.status != MacStatus.NEEDS_PAIRING
+            for (device in devices) {
+                val isAble = !device.takesNoFiles && device.status != DeviceStatus.NEEDS_PAIRING
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.small)
-                        .clickable(enabled = isAble) { onChoose(mac) }
+                        .clickable(enabled = isAble) { onChoose(device) }
                         .heightIn(min = 56.dp)
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                         .alpha(if (isAble) 1f else 0.5f),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatusDot(if (mac.status == MacStatus.CONNECTED) Syncliko.colors.online else MaterialTheme.colorScheme.outlineVariant, pulsing = false)
+                    StatusDot(if (device.status == DeviceStatus.CONNECTED) Syncliko.colors.online else MaterialTheme.colorScheme.outlineVariant, pulsing = false)
                     Column {
-                        Text(mac.label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (mac.takesNoFiles) stringResource(R.string.files_update_there) else shortStatus(mac), style = MaterialTheme.typography.bodyMedium)
+                        Text(device.label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (device.takesNoFiles) stringResource(R.string.files_update_there) else shortStatus(device), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }

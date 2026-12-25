@@ -34,6 +34,9 @@ final class PasteboardBridge {
 
     var accessBehavior: NSPasteboard.AccessBehavior { pasteboard.accessBehavior }
 
+    /// Whether what is there is marked as a secret. The types alone say so; macOS doesn't ask about looking at those.
+    var isSecret: Bool { !Set(pasteboard.types ?? []).isDisjoint(with: Self.sensitiveTypes) }
+
     /// Starts watching from now on: whatever is on the pasteboard already is not reported.
     func start() {
         guard timer == nil else { return }
@@ -46,10 +49,15 @@ final class PasteboardBridge {
         self.timer = timer
     }
 
+    var isWatching: Bool { timer != nil }
+
     func stop() {
         timer?.invalidate()
         timer = nil
     }
+
+    /// For somebody who can't wait for the next look.
+    func checkNow() { if isWatching { poll() } }
 
     private func poll() {
         let count = pasteboard.changeCount
@@ -61,8 +69,8 @@ final class PasteboardBridge {
     /// Reads the current pasteboard off the main thread (Universal Clipboard content is fetched over
     /// the network on access; big images are re-encoded) and calls back on the main actor. `isCurrent` is false
     /// if the pasteboard changed while an image was being converted. (If it changed earlier, there is no clip:
-    /// it could mix the old copy's types with the new one's content.)
-    func read(_ completion: @escaping @MainActor (Clip?, _ isCurrent: Bool) -> Void) {
+    /// it could mix the old copy's types with the new one's content.) `evenOurs`: also what Syncliko has put there itself.
+    func read(evenOurs: Bool = false, _ completion: @escaping @MainActor (Clip?, _ isCurrent: Bool) -> Void) {
         let deviceId = self.deviceId
         let changeCount = pasteboard.changeCount
         if restored?.changeCount != changeCount { restored = nil }
@@ -71,7 +79,7 @@ final class PasteboardBridge {
             let clip = if let restored {
                 Clip.make(kind: restored.kind, mime: restored.header.mime, content: restored.content, origin: deviceId, sensitive: restored.header.sensitive)
             } else {
-                Self.readClip(from: AppEnvironment.pasteboard, deviceId: deviceId) { AppEnvironment.pasteboard.changeCount == changeCount }
+                Self.readClip(from: AppEnvironment.pasteboard, deviceId: deviceId, evenOurs: evenOurs) { AppEnvironment.pasteboard.changeCount == changeCount }
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { completion(clip, AppEnvironment.pasteboard.changeCount == changeCount) }
@@ -81,10 +89,10 @@ final class PasteboardBridge {
 
     /// Internal rather than private for tests, which use a pasteboard of their own.
     /// `isUnchanged` is asked once the content is fetched, before converting it.
-    nonisolated static func readClip(from pasteboard: NSPasteboard, deviceId: String, isUnchanged: () -> Bool = { true }) -> Clip? {
+    nonisolated static func readClip(from pasteboard: NSPasteboard, deviceId: String, evenOurs: Bool = false, isUnchanged: () -> Bool = { true }) -> Clip? {
         guard let types = pasteboard.types, !types.isEmpty else { return nil }
         let typeSet = Set(types)
-        if typeSet.contains(originType) { return nil } // we wrote it
+        if typeSet.contains(originType), !evenOurs { return nil } // we wrote it
         let sensitive = !typeSet.isDisjoint(with: sensitiveTypes)
 
         // Some apps copy a link only as a URL object, without a plain-text version.

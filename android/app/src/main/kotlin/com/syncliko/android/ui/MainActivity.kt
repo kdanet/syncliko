@@ -56,6 +56,7 @@ import com.syncliko.android.SynclikoApp
 import com.syncliko.android.core.LocalNetwork
 import com.syncliko.android.sync.Controller
 import com.syncliko.android.sync.PairingState
+import com.syncliko.android.sync.PendingInvite
 import com.syncliko.android.sync.SendReport
 import com.syncliko.android.sync.SendResult
 import com.syncliko.android.sync.Watchdog
@@ -96,15 +97,15 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Root(controller: Controller) {
-        val macs by controller.macs.collectAsStateWithLifecycle()
+        val devices by controller.devices.collectAsStateWithLifecycle()
         val pairing by controller.pairing.collectAsStateWithLifecycle()
         val adding by controller.adding.collectAsStateWithLifecycle()
         var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-        // Pairing takes the whole screen, also for one more Mac: its code has to be compared.
-        val target = if (macs.isEmpty() || adding != null || pairing != PairingState.Idle) null else screen
+        // Pairing takes the whole screen, also for one more device: its code has to be compared.
+        val target = if (devices.isEmpty() || adding != null || pairing != PairingState.Idle) null else screen
         BackHandler(enabled = target == Screen.SETTINGS) { screen = Screen.HOME }
-        // Unpairing happens in Settings; a new Mac starts at home.
-        LaunchedEffect(macs.isEmpty()) { if (macs.isEmpty()) screen = Screen.HOME }
+        // Removing happens in Settings; a new device starts at home.
+        LaunchedEffect(devices.isEmpty()) { if (devices.isEmpty()) screen = Screen.HOME }
 
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
@@ -122,6 +123,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        LaunchedEffect(controller, messenger) { controller.notices.collect { messenger.show(it) } }
         val feedback = Feedback { report ->
             if (report.result == SendResult.SENT) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             messenger.show(sendResultText(context, report))
@@ -160,24 +162,27 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun InviteDialog(controller: Controller) {
         val invite by controller.pendingInvite.collectAsStateWithLifecycle()
-        val macs by controller.macs.collectAsStateWithLifecycle()
+        val devices by controller.devices.collectAsStateWithLifecycle()
         val context = LocalContext.current
         // Android 17 blocks the local network without this permission. Ask first; Tailscale works without it.
         val localNetworkRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { controller.confirmInvite() }
         val pending = invite ?: return
-        val known = macs.firstOrNull { it.id == pending.deviceId }
-        val replaced = controller.replacedBy(pending)
+        val old = (pending as? PendingInvite.Old)?.invite
+        val known = if (old != null) devices.firstOrNull { it.id == old.deviceId }?.label else (pending as? PendingInvite.New)?.known
+        val replaced = old?.let(controller::replacedBy)
         AlertDialog(
             onDismissRequest = controller::dismissInvite,
             title = {
-                val name = known?.label ?: pending.deviceName
-                Text(stringResource(if (known != null) R.string.invite_title_again else R.string.invite_title, name))
+                // The new links don't say whose they are. The codes are compared in the next step.
+                val name = known ?: old?.deviceName
+                Text(if (name == null) stringResource(R.string.invite_title_new) else stringResource(if (known != null) R.string.invite_title_again else R.string.invite_title, name))
             },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(stringResource(R.string.invite_body))
+                    if (old == null) return@Column
                     Text(
-                        stringResource(R.string.invite_fingerprint, pending.fingerprint.toHex().take(16).chunked(4).joinToString(" ")),
+                        stringResource(R.string.invite_fingerprint, old.fingerprint.toHex().take(16).chunked(4).joinToString(" ")),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 12.dp),
                     )
@@ -187,8 +192,8 @@ class MainActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(top = 8.dp),
                         )
-                    } else if (known == null && macs.isNotEmpty()) {
-                        Text(stringResource(R.string.invite_also, pending.deviceName), modifier = Modifier.padding(top = 8.dp))
+                    } else if (known == null && devices.isNotEmpty()) {
+                        Text(stringResource(R.string.invite_also, old.deviceName), modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             },
@@ -219,7 +224,7 @@ class MainActivity : ComponentActivity() {
     /** Set when the app is opened; closing a menu or a dialog gives focus too, and isn't opening. */
     private var sendWhenFocused = false
 
-    /** Opening the app counts as "I want this on the Mac": send the clipboard if it's new. */
+    /** Opening the app counts as "I want this on my other devices": send the clipboard if it's new. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || !sendWhenFocused) return

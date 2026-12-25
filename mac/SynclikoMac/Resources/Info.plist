@@ -3,21 +3,22 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Syncliko connects to your phone over the local network to share the clipboard.</string>
+	<string>Syncliko connects to your devices over the local network to share the clipboard.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_syncliko._tcp</string>
+		<string>_syncliko-net._tcp</string>
 	</array>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Syncliko saves files from your phone in Downloads and reads the files you send to it.</string>
+	<string>Syncliko saves files from your devices in Downloads and reads the files you send to them.</string>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>Syncliko reads the files you send to your phone.</string>
+	<string>Syncliko reads the files you send to your devices.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>Syncliko reads the files you send to your phone.</string>
+	<string>Syncliko reads the files you send to your devices.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Syncliko reads the files you send to your phone.</string>
+	<string>Syncliko reads the files you send to your devices.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
-	<string>Syncliko reads the files you send to your phone.</string>
+	<string>Syncliko reads the files you send to your devices.</string>
 	<key>NSServices</key>
 	<array>
 		<dict>

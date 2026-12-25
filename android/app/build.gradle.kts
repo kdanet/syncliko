@@ -12,8 +12,8 @@ android {
         applicationId = "com.syncliko.android"
         minSdk = 31
         targetSdk = 37
-        versionCode = 13
-        versionName = "0.5.0"
+        versionCode = 14
+        versionName = "0.6.0"
     }
 
     // Release key, kept outside the repository. scripts/release.sh sets these from the macOS Keychain:
@@ -68,6 +68,7 @@ android {
 
 dependencies {
     implementation(project(":core:transport"))
+    implementation(project(":core:network"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

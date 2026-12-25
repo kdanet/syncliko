@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Syncliko"
-include(":app", ":core:protocol", ":core:transport", ":tools:copier")
+include(":app", ":core:protocol", ":core:transport", ":core:network", ":tools:copier")

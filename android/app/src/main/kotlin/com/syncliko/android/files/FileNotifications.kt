@@ -11,6 +11,7 @@ import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import com.syncliko.android.R
+import com.syncliko.android.sync.AnswerReceiver
 import com.syncliko.android.sync.BRAND_COLOR
 import com.syncliko.android.ui.MainActivity
 
@@ -22,7 +23,7 @@ class FileNotifications(private val context: Context) {
     fun tell(file: FileItem) {
         val title = when (file.status) {
             FileStatus.DONE -> if (file.received) file.name else return
-            // By the user, on the Mac.
+            // By the user, on the other device.
             FileStatus.CANCELLED -> return
             else -> context.getString(if (file.received) R.string.notif_file_not_received else R.string.notif_file_not_sent, file.name)
         }
@@ -37,6 +38,24 @@ class FileNotifications(private val context: Context) {
         // Bundles them. With only one there, Android shows just that one.
         post(SUMMARY, base(context.getString(R.string.files_title), null).setGroupSummary(true).setSilent(true).setContentIntent(openApp()).build())
     }
+
+    /** A server has a file for this phone. It gets a notification of its own kind: this one waits for an answer. */
+    fun ask(file: FileItem) {
+        createChannel(context)
+        val size = file.size?.let { " · " + Formatter.formatShortFileSize(context, it) }.orEmpty()
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle(context.getString(R.string.notif_file_asking, file.mac))
+            .setContentText(file.name + size)
+            .setColor(BRAND_COLOR)
+            .setContentIntent(openApp())
+            .addAction(R.drawable.ic_tile, context.getString(R.string.action_accept), AnswerReceiver.allowFile(context, file.id))
+            .addAction(R.drawable.ic_tile, context.getString(R.string.action_decline), AnswerReceiver.declineFile(context, file.id))
+            .build()
+        runCatching { notifications.notify(file.id, QUESTION_ID, notification) }
+    }
+
+    fun dismissQuestion(id: String) = notifications.cancel(id, QUESTION_ID)
 
     fun dismiss(id: String) {
         notifications.cancel(id, FILE_ID)
@@ -68,11 +87,12 @@ class FileNotifications(private val context: Context) {
 
     companion object {
         const val CHANNEL = "files"
-        /** 1 is the status, 2 are the problems of a Mac. */
+        /** 1 is the status, 2 are the problems of a device, 5 is what comes from networks. */
         private const val FILE_ID = 3
+        private const val QUESTION_ID = 4
         private const val SUMMARY = "summary"
         private const val QUIET_MS = 10_000L
-        /** With 50 Android drops whatever else an app has to tell, also about a Mac that has to be paired again. */
+        /** With 50 Android drops whatever else an app has to tell, also about a device that has to be paired again. */
         private const val SHOWN = 20
 
         fun createChannel(context: Context) {
@@ -95,7 +115,7 @@ fun failureText(context: Context, file: FileItem): String = when (file.status) {
     FileStatus.NO_SPACE -> if (file.received) context.getString(R.string.files_no_space_here) else context.getString(R.string.file_no_space_there, file.mac)
     FileStatus.CHANGED -> context.getString(R.string.file_changed)
     FileStatus.UNREADABLE -> context.getString(R.string.file_unreadable)
-    FileStatus.UNSUPPORTED -> context.getString(R.string.files_update_mac, file.mac)
+    FileStatus.UNSUPPORTED -> context.getString(R.string.files_update, file.mac)
     FileStatus.INTERRUPTED -> context.getString(R.string.file_interrupted)
     else -> context.getString(if (file.received) R.string.file_failed_receiving else R.string.file_failed_sending)
 }

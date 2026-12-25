@@ -7,12 +7,12 @@ import SynclikoTransport
 
 /// Files: how they look, and the rules behind that.
 extension Snapshot {
-    static func renderFiles(_ model: AppModel, _ fold: PairedDevice, _ tablet: PairedDevice, _ history: [HistoryItem], _ suffix: String, dark: Bool) {
+    static func renderFiles(_ model: AppModel, _ fold: Device, _ tablet: Device, _ history: [HistoryItem], _ suffix: String, dark: Bool) {
         let settings = CGSize(width: 500, height: 420), files = model.files
         let folder = FileManager.default.temporaryDirectory.appending(path: "syncliko-snapshot-files", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        func item(_ name: String, _ direction: HistoryItem.Direction, _ state: FileItem.State, size: Int? = nil, bytes: Int = 0, ago: TimeInterval = 0, on device: PairedDevice? = nil, isGone: Bool = false) -> FileItem {
+        func item(_ name: String, _ direction: HistoryItem.Direction, _ state: FileItem.State, size: Int? = nil, bytes: Int = 0, ago: TimeInterval = 0, on device: Device? = nil, isGone: Bool = false) -> FileItem {
             let device = device ?? fold, url = folder.appending(path: name, directoryHint: state == .preparing ? .isDirectory : .notDirectory)
             if !isGone { try? Data().write(to: url) }
             return FileItem(id: name, name: name, direction: direction, deviceID: device.id, deviceName: device.name, url: url,
@@ -24,7 +24,7 @@ extension Snapshot {
         let failed = item("Budget 2027.xlsx", .sent, .noSpace, ago: 26 * 3600)
 
         model.setPreview(devices: [fold, tablet], history: Array(history.prefix(3)))
-        model.previewOnline = [fold.fingerprintHex]
+        model.previewOnline = [fold.id]
         files.setPreview([moving, waiting, finished, gone, failed])
         render(MenuView(), model, "files-menu-\(suffix)", dark: dark)
         render(RecentSettings(), model, "files-settings-\(suffix)", dark: dark, size: settings)
@@ -42,7 +42,7 @@ extension Snapshot {
         files.setPreview([])
         render(RecentSettings(), model, "files-settings-none-\(suffix)", dark: dark, size: settings)
 
-        model.previewOnline = [fold.fingerprintHex]
+        model.previewOnline = [fold.id]
         let accessory = FileSender.accessory(FileSender.popup(model.fileTargets))
         render(Accessory(view: accessory).fixedSize(), model, "files-to-\(suffix)", dark: dark)
     }
@@ -53,7 +53,7 @@ extension Snapshot {
         func updateNSView(_ view: NSView, context: Context) {}
     }
 
-    static func checkFiles(_ model: AppModel, _ fold: PairedDevice, _ tablet: PairedDevice) {
+    static func checkFiles(_ model: AppModel, _ fold: Device, _ tablet: Device) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "syncliko-snapshot-files", directoryHint: .isDirectory)
         try? FileManager.default.removeItem(at: folder)
         try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -79,12 +79,12 @@ extension Snapshot {
     }
 
     /// Waits for work on other queues.
-    private static func wait(_ seconds: TimeInterval = 5, until done: () -> Bool) {
+    static func wait(_ seconds: TimeInterval = 5, until done: () -> Bool) {
         let end = Date(timeIntervalSinceNow: seconds)
         while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
     }
 
-    private static func checkSending(_ device: PairedDevice, _ write: (String, String) -> URL) {
+    private static func checkSending(_ device: Device, _ write: (String, String) -> URL) {
         let files = FileCenter(store: nil)
         var sent: [OutgoingFile] = [], cancelled: [String] = []
         files.onSend = { file, id in if id == device.id { sent.append(file) } }
@@ -130,7 +130,7 @@ extension Snapshot {
     }
 
     /// The zips Syncliko is making or has made.
-    private static var zips: [String] {
+    static var zips: [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: LocalFiles.temporaryFolder.path)) ?? []).filter { $0.hasSuffix(".zip") }
     }
 
@@ -145,7 +145,7 @@ extension Snapshot {
         return big
     }
 
-    private static func checkZipping(_ device: PairedDevice, _ folder: URL, _ write: (String, String) -> URL) {
+    private static func checkZipping(_ device: Device, _ folder: URL, _ write: (String, String) -> URL) {
         let files = FileCenter(store: nil), manager = FileManager.default
         var sent: [OutgoingFile] = []
         files.onSend = { file, _ in sent.append(file) }
@@ -206,7 +206,7 @@ extension Snapshot {
         return all[getpid() as NSNumber]?.contains { $0["AssertName"] as? String == "Transferring files" } == true
     }
 
-    private static func checkAwake(_ device: PairedDevice, _ folder: URL, _ write: (String, String) -> URL) {
+    private static func checkAwake(_ device: Device, _ folder: URL, _ write: (String, String) -> URL) {
         let files = FileCenter(store: nil), big = bigFolder(in: folder)
         wait { !isAwake }
         check(!isAwake, "with nothing to do, the Mac may sleep")
@@ -229,7 +229,7 @@ extension Snapshot {
     }
 
     /// What a user who selects a whole photo library gets.
-    private static func checkManyFiles(_ model: AppModel, _ device: PairedDevice, _ folder: URL, _ write: (String, String) -> URL) {
+    private static func checkManyFiles(_ model: AppModel, _ device: Device, _ folder: URL, _ write: (String, String) -> URL) {
         let photo = write("photo.jpg", "photo")
         let saved = FileStore(url: folder.appending(path: "many.json")), files = FileCenter(store: saved)
         var sent = 0
@@ -266,7 +266,7 @@ extension Snapshot {
         check(files.items.isEmpty && saved.load().isEmpty && cancelling < 0.5, "and are cancelled in a moment: \(cancelling.formatted()) s")
     }
 
-    private static func turnOnScreen(_ device: PairedDevice) -> String { String(localized: "Waiting for \(device.name). Turn on its screen.") }
+    private static func turnOnScreen(_ device: Device) -> String { String(localized: "Waiting for \(device.name). Turn on its screen.") }
 
     private static func transfer(_ item: FileItem, _ direction: FileTransfer.Direction, _ state: FileTransfer.State, bytes: Int = 0) -> FileTransfer {
         FileTransfer(id: item.id, name: item.name, mime: "", size: 100, bytes: bytes, direction: direction, state: state)
@@ -276,7 +276,7 @@ extension Snapshot {
         FileTransfer(id: id, name: "\(id).txt", mime: "", size: 100, bytes: bytes, direction: .receiving, state: state)
     }
 
-    private static func checkTheList(_ fold: PairedDevice, _ tablet: PairedDevice, _ folder: URL) {
+    private static func checkTheList(_ fold: Device, _ tablet: Device, _ folder: URL) {
         let saved = FileStore(url: folder.appending(path: "files.json")), files = FileCenter(store: saved), place = folder.appending(path: "a.txt")
         for id in ["a", "b", "c", "d"] {
             files.changed(incoming(id, .finished(place)), with: fold)
@@ -304,7 +304,7 @@ extension Snapshot {
         let queue = (1...20).map { FileItem(id: "s\($0)", name: "\($0).jpg", direction: .sent, deviceID: tablet.id, deviceName: tablet.name, url: place, state: .waiting) }
         saved.save(queue + files.items)
         var withdrawn = Notifier.shared.withdrawn.count
-        func withdrawals() -> [PairedDevice.ID] {
+        func withdrawals() -> [Device.ID] {
             defer { withdrawn = Notifier.shared.withdrawn.count }
             return Array(Notifier.shared.withdrawn.dropFirst(withdrawn))
         }
@@ -360,7 +360,7 @@ extension Snapshot {
         check(caption(.waiting, online: false, isNext: false, paused: true) == String(localized: "Queued"), "the files behind it are just queued")
     }
 
-    private static func checkNews(_ fold: PairedDevice, _ tablet: PairedDevice) {
+    private static func checkNews(_ fold: Device, _ tablet: Device) {
         let files = FileCenter(store: nil), notifier = Notifier.shared, place = URL(fileURLWithPath: "/tmp/a.txt")
         var seen = notifier.skipped.count
         func told() -> [[String]] {
@@ -427,17 +427,17 @@ extension Snapshot {
         }
     }
 
-    private static func checkPicking(_ model: AppModel, _ fold: PairedDevice, _ tablet: PairedDevice, _ write: (String, String) -> URL) {
+    private static func checkPicking(_ model: AppModel, _ fold: Device, _ tablet: Device, _ write: (String, String) -> URL) {
         let sender = FileSender.shared, photo = write("photo.jpg", "photo")
         sender.attach(model)
         model.setPreview(devices: [fold, tablet])
-        model.previewOnline = [fold.fingerprintHex]
+        model.previewOnline = [fold.id]
         check(model.fileTargets.map(\.id) == [fold.id, tablet.id], "connected devices come first")
         model.files.send([photo], to: tablet)
         check(model.fileTargets.map(\.id) == [tablet.id, fold.id], "the last used one before them")
         let menu = FileSender.menu(model.fileTargets, for: [photo], target: nil, action: nil).items
         check(menu.map(\.title) == [String(localized: "Send “\("photo.jpg")” to"), tablet.name, fold.name] && menu[2].subtitle == String(localized: "Connected · Wi-Fi")
-              && menu[1].representedObject as? PairedDevice == tablet, "the menu shows the devices with their state")
+              && menu[1].representedObject as? Device == tablet, "the menu shows the devices with their state")
         check(FileSender.popup(model.fileTargets).selectedItem?.title == tablet.name, "and so does the open panel, with the first one selected")
 
         // As Finder calls it: the method's name comes from Info.plist.
@@ -470,7 +470,7 @@ extension Snapshot {
         wait { Notifier.shared.skipped.count > told }
         check(Notifier.shared.skipped.dropFirst(told).map { [$0.title, $0.body] } == [["photo.jpg", turnOnScreen(fold)]], "for one that isn't, the user is told to wake it")
         for (online, reason) in [(true, "for a connected one, that syncing is paused"), (false, "and only that if both keep them waiting")] {
-            model.previewOnline = online ? [fold.fingerprintHex] : []
+            model.previewOnline = online ? [fold.id] : []
             model.isPaused = true
             let told = Notifier.shared.skipped.count
             sender.send([photo])

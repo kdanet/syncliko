@@ -1,7 +1,11 @@
 package com.syncliko.android.files
 
 import com.syncliko.android.core.PairedMac
+import com.syncliko.android.sync.DeviceState
 import com.syncliko.android.sync.MacState
+import com.syncliko.android.sync.device
+import com.syncliko.network.Id
+import com.syncliko.network.Transfer
 import com.syncliko.protocol.Endpoint
 import com.syncliko.protocol.Feature
 import com.syncliko.protocol.Hello
@@ -27,7 +31,7 @@ class FileLogTest {
     ) = FileTransfer(id, "$id.pdf", size, bytes, direction, state)
 
     private fun FileLog.from(mac: String, vararg transfers: FileTransfer, now: Long = 1, savedName: (String) -> String? = { null }) =
-        updated(mac, "Mac $mac", transfers.toList(), now, savedName)
+        updated(mac, "Mac $mac", transfers.map { it.report() }, now, savedName)
 
     private fun FileLog.after(mac: String, vararg transfers: FileTransfer, now: Long = 1) = from(mac, *transfers, now = now).first
 
@@ -123,7 +127,7 @@ class FileLogTest {
             listOf(FileStatus.CANCELLED, FileStatus.NO_SPACE, FileStatus.CHANGED, FileStatus.UNREADABLE, FileStatus.UNSUPPORTED, FileStatus.FAILED),
             statuses,
         )
-        assertTrue(FileStatus.entries.filter { it.isOver } == FileStatus.entries - FileStatus.WAITING - FileStatus.MOVING)
+        assertTrue(FileStatus.entries.filter { it.isOver } == FileStatus.entries - FileStatus.WAITING - FileStatus.ASKING - FileStatus.MOVING)
     }
 
     @Test
@@ -154,16 +158,35 @@ class FileLogTest {
         assertTrue(FileLog.decode("nonsense").isEmpty())
     }
 
+    /** The node reports file by file, and a server's needs an OK first. */
+    @Test
+    fun filesOfTheNode() {
+        val peer = Id(ByteArray(32) { 7 })
+        fun transfer(state: Transfer.State, bytes: Long = 0) = Transfer("1", peer, "log.txt", 100, bytes, sending = false, state).report()
+        fun FileLog.after(report: FileReport) = updated("$peer", "vps", listOf(report), now = 5).first
+
+        val asking = FileLog().after(transfer(Transfer.State.Asking))
+        assertEquals(FileItem("1", "$peer", "vps", "log.txt", 100, received = true, FileStatus.ASKING, at = 5), asking.underWay.single())
+        assertTrue("nothing has to stay awake for the answer", busyFiles(asking.underWay, listOf(mac("$peer", connected())), paused = false).isEmpty())
+        assertEquals(FileStatus.MOVING, asking.after(transfer(Transfer.State.Moving, 40)).underWay.single().status)
+        val done = asking.after(transfer(Transfer.State.Done("content://media/1"), 100))
+        assertEquals("content://media/1" to FileStatus.DONE, done.over.single().run { location to status })
+        val ends = Transfer.Failure.entries.associateWith { asking.after(transfer(Transfer.State.Failed(it))).over.single().status }
+        assertEquals(FileStatus.CANCELLED, ends[Transfer.Failure.CANCELLED])
+        assertEquals(FileStatus.NO_SPACE, ends[Transfer.Failure.NO_SPACE])
+        assertEquals(FileStatus.FAILED, ends[Transfer.Failure.DAMAGED])
+    }
+
     // What keeps the app awake and its service running
 
     private fun mac(id: String, state: SyncClient.State) =
-        MacState(PairedMac(MacTarget(id, "Mac $id", ByteArray(32), emptyList())), connection = state)
+        MacState(PairedMac(MacTarget(id, "Mac $id", ByteArray(32), emptyList())), connection = state).device()
 
     private fun connected(paused: Boolean = false) = SyncClient.State.Connected(
-        Hello("1", "mac", "Mac", listOf(Feature.FILES), paused, Platform.MACOS), HostPort("h", 1, Endpoint.Kind.LAN),
+        Hello("1", "mac", "Mac", listOf(Feature.FILES), paused = paused, platform = Platform.MACOS), HostPort("h", 1, Endpoint.Kind.LAN),
     )
 
-    private fun busy(log: FileLog, vararg macs: MacState, paused: Boolean = false) = busyFiles(log.underWay, macs.toList(), paused).ids
+    private fun busy(log: FileLog, vararg macs: DeviceState, paused: Boolean = false) = busyFiles(log.underWay, macs.toList(), paused).ids
 
     @Test
     fun aMovingFileKeepsTheAppBusy() {

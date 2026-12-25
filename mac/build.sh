@@ -22,6 +22,11 @@ IDENTITY="${SYNCLIKO_SIGN_IDENTITY:-$(security find-identity -v -p codesigning |
 TIMESTAMP=$([[ "$CONFIG" == Release ]] && echo "--timestamp" || echo "--timestamp=none")
 rm -rf build/Syncliko.app
 cp -R "$APP" build/Syncliko.app
-codesign --force --deep --options runtime "$TIMESTAMP" --sign "${IDENTITY:--}" build/Syncliko.app
-codesign --verify --strict build/Syncliko.app
+# From the inside out: first the libraries that only Debug builds have, then the command line, under a name of its own.
+for library in build/Syncliko.app/Contents/MacOS/*.dylib(N); do
+  codesign --force --options runtime "$TIMESTAMP" --sign "${IDENTITY:--}" "$library"
+done
+codesign --force --options runtime "$TIMESTAMP" --identifier com.syncliko.command --sign "${IDENTITY:--}" build/Syncliko.app/Contents/Helpers/syncliko
+codesign --force --options runtime "$TIMESTAMP" --sign "${IDENTITY:--}" build/Syncliko.app
+codesign --verify --strict --deep build/Syncliko.app
 echo "→ $(pwd)/build/Syncliko.app (signed with ${IDENTITY:-ad-hoc}, $KIND)"

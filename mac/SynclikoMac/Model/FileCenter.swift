@@ -1,9 +1,10 @@
 import AppKit
 import Observation
+import SynclikoNetwork
 import SynclikoTransport
 import UniformTypeIdentifiers
 
-/// Files on their way to and from the paired devices, and the latest ones that are through. The transport moves them;
+/// Files on their way to and from the other devices, and the latest ones that are through. The transport moves them;
 /// this is what comes before it (zipping folders) and after it (the list, notifications).
 @MainActor
 @Observable
@@ -14,13 +15,15 @@ final class FileCenter {
     private(set) var gone: Set<FileItem.ID> = []
 
     /// Where the user sent the last files: most likely, the next ones go there, too.
-    private(set) var lastDevice: PairedDevice.ID?
+    private(set) var lastDevice: Device.ID?
     private static let lastDeviceKey = "lastFileDevice"
 
     /// Hands a file to the connection with a device.
-    @ObservationIgnored var onSend: (OutgoingFile, PairedDevice.ID) -> Void = { _, _ in }
+    @ObservationIgnored var onSend: (OutgoingFile, Device.ID) -> Void = { _, _ in }
     /// Cancels a file on its way to or from a device.
-    @ObservationIgnored var onCancel: (FileItem.ID, PairedDevice.ID) -> Void = { _, _ in }
+    @ObservationIgnored var onCancel: (FileItem.ID, Device.ID) -> Void = { _, _ in }
+    /// The user wants a file that a server offers.
+    @ObservationIgnored var onAccept: (FileItem.ID) -> Void = { _ in }
 
     /// Nil in UI previews.
     private let store: FileStore?
@@ -69,9 +72,8 @@ final class FileCenter {
 
     /// Returns the ids of the new items.
     @discardableResult
-    func send(_ urls: [URL], to device: PairedDevice) -> [FileItem.ID] {
-        lastDevice = device.id
-        if store != nil { UserDefaults.standard.set(device.id, forKey: Self.lastDeviceKey) }
+    func send(_ urls: [URL], to device: Device) -> [FileItem.ID] {
+        remember(device)
         let new = urls.map {
             FileItem(id: UUID().uuidString, name: $0.lastPathComponent, direction: .sent, deviceID: device.id, deviceName: device.name, url: $0, state: .preparing)
         }
@@ -82,7 +84,7 @@ final class FileCenter {
         return new.map(\.id)
     }
 
-    func sendAgain(_ item: FileItem, to device: PairedDevice) {
+    func sendAgain(_ item: FileItem, to device: Device) {
         guard let url = item.url else { return }
         remove([item])
         send([url], to: device)
@@ -149,6 +151,7 @@ final class FileCenter {
         remove(items)
         for item in items {
             cancelled[item.id] = item
+            if item.state == .asking { Notifier.shared.withdrawRequest(item.id) }
             onCancel(item.id, item.deviceID)
         }
     }
@@ -159,15 +162,69 @@ final class FileCenter {
         set(self.items.filter { !ids.contains($0.id) })
     }
 
+    func accept(_ item: FileItem) {
+        // If the server has gone in the meantime, it comes when it's back.
+        update(item, to: .waiting)
+        onAccept(item.id)
+    }
+
     /// Drops what was on its way to or from devices that aren't paired any more; the transport has done the same.
-    func keepOnly(_ devices: [PairedDevice]) {
-        let ids = Set(devices.map(\.id))
-        set(items.filter { !$0.state.isUnfinished || ids.contains($0.deviceID) })
+    func keepOnly(_ devices: [Device]) { drop(Set(unfinished.map(\.deviceID)).subtracting(devices.map(\.id))) }
+
+    /// The same for the given ones.
+    func drop(_ devices: Set<Device.ID>) {
+        let left = items.filter { !$0.state.isUnfinished || !devices.contains($0.deviceID) }
+        if left.count != items.count { set(left) }
+    }
+
+    /// The device goes on under another id, because it came over to the network. Its files stay in the list; what was on its way starts again there.
+    func move(_ old: Device.ID, to device: Device) {
+        let interrupted = items.filter { $0.deviceID == old && [.waiting, .moving].contains($0.state) }
+        set(items.compactMap { item in
+            guard item.deviceID == old else { return item }
+            if interrupted.contains(where: { $0.id == item.id }) { return nil } // one from there is offered again, too
+            var item = item
+            item.deviceID = device.id
+            return item
+        })
+        if lastDevice == old { remember(device) }
+        let urls = interrupted.filter { $0.direction == .sent }.compactMap(\.url)
+        if !urls.isEmpty { send(urls, to: device) }
+    }
+
+    private func remember(_ device: Device) {
+        lastDevice = device.id
+        if store != nil { UserDefaults.standard.set(device.id, forKey: Self.lastDeviceKey) }
     }
 
     /// News from the transport.
-    func changed(_ transfer: FileTransfer, with device: PairedDevice) {
-        let direction: HistoryItem.Direction = transfer.direction == .sending ? .sent : .received, state = FileItem.State(transfer.state)
+    func changed(_ transfer: FileTransfer, with device: Device) {
+        var place: URL?
+        if case .finished(let url) = transfer.state { place = url }
+        changed(Progress(id: transfer.id, name: transfer.name, direction: transfer.direction == .sending ? .sent : .received, size: transfer.size,
+                         bytes: transfer.bytes, state: .init(transfer.state), place: place), with: device)
+    }
+
+    /// News from the network.
+    func changed(_ transfer: NetworkTransfer, with device: Device) {
+        var place: URL?
+        if case .done(let url) = transfer.state { place = url }
+        changed(Progress(id: transfer.id, name: transfer.name, direction: transfer.isSending ? .sent : .received, size: transfer.size.map { Int(clamping: $0) },
+                         bytes: Int(clamping: transfer.bytes), state: .init(transfer.state), place: place), with: device)
+    }
+
+    private struct Progress {
+        let id: FileItem.ID
+        let name: String
+        let direction: HistoryItem.Direction
+        let size: Int?
+        let bytes: Int
+        let state: FileItem.State
+        let place: URL?
+    }
+
+    private func changed(_ transfer: Progress, with device: Device) {
+        let direction = transfer.direction, state = transfer.state
         var item: FileItem
         if let known = self.item(transfer.id) {
             item = known
@@ -185,13 +242,14 @@ final class FileCenter {
         guard item.direction == direction, item.deviceID == device.id else { return }
         item.size = transfer.size
         item.bytes = transfer.bytes
-        if case .finished(let place?) = transfer.state { item.url = place }
+        if let place = transfer.place { item.url = place }
         update(item, to: state)
     }
 
     /// Everything that happens to a single item.
     private func update(_ item: FileItem, to state: FileItem.State) {
-        let index = items.firstIndex { $0.id == item.id }
+        LocalAPI.shared.tell(item, state)
+        let index = items.firstIndex { $0.id == item.id }, wasAsking = index.map { items[$0].state == .asking } == true
         // Only progress: nothing to save or to put in order.
         if let index, items[index].state == state { return items[index] = item }
         var item = item, items = items
@@ -206,6 +264,7 @@ final class FileCenter {
             Notifier.shared.askForPermission()
             Notifier.shared.stopWaiting(for: item.deviceID)
         }
+        if state == .asking { Notifier.shared.tellFileRequest(item) } else if wasAsking { Notifier.shared.withdrawRequest(item.id) }
         if state == .unreadable { findReason(item) }
     }
 
@@ -235,6 +294,11 @@ final class FileCenter {
             room -= 1
             return room >= 0
         }
+        if LocalAPI.shared.isWatched {
+            // Cancelled here, or their device is gone.
+            let left = Set(new.map(\.id))
+            for item in items where item.state.isUnfinished && !left.contains(item.id) { LocalAPI.shared.tell(item, .cancelled) }
+        }
         let awaited = awaitedDevices
         items = moving + waiting + through
         save()
@@ -258,7 +322,7 @@ final class FileCenter {
     }
 
     /// Devices with files on their way to them.
-    private var awaitedDevices: Set<PairedDevice.ID> { Set(unfinished.filter { $0.direction == .sent }.map(\.deviceID)) }
+    private var awaitedDevices: Set<Device.ID> { Set(unfinished.filter { $0.direction == .sent }.map(\.deviceID)) }
 
     /// Keeps the Mac from going to sleep while a folder is being zipped or a file is moving. And for a moment after that: the next
     /// file may be about to begin.

@@ -54,7 +54,7 @@ class SharedFile(
 }
 
 /**
- * Files on their way from another app into the queue of a Mac. The right to read them ends with the activity that got them, so
+ * Files on their way from another app into the queue of a device. The right to read them ends with the activity that got them, so
  * all have to be open before it goes. [close] gives up on those nobody has taken.
  */
 class FileIntake(private val context: Context, private val uris: List<Uri>) : Closeable {

@@ -52,7 +52,7 @@ class ClipRouterTest {
         return to.map { fates.getValue(it.outbox) }
     }
 
-    private fun send(text: String, force: Boolean = false) = send(clip(text), force = force)
+    private fun send(text: String, force: Boolean = false, to: List<FakeMac> = macs) = send(clip(text), force = force, to = to)
 
     /** What the controller does with a clip that arrives. */
     private fun FakeMac.sends(text: String, createdAt: Long = now): Incoming {
@@ -148,6 +148,33 @@ class ClipRouterTest {
         now += 2 * MINUTE
         home.connect()
         assertEquals(2, home.got.size)
+    }
+
+    /** The Mac has come over to its network while a copy waited for it. */
+    @Test
+    fun aWaitingCopyMovesOnWithItsMac() {
+        val node = FakeMac("node")
+        home.disconnect()
+        send("one")
+        home.outbox.moveTo(node.outbox)
+        assertTrue(node.outbox.flush())
+        assertEquals(listOf("one"), node.texts())
+        home.connect()
+        assertTrue("not twice", home.got.isEmpty())
+
+        // The node has it already, for the others there.
+        home.disconnect()
+        now += 1_000
+        send("two", to = listOf(home, node))
+        home.outbox.moveTo(node.outbox)
+        assertFalse(node.outbox.flush())
+        // Too late to be of use.
+        now += 1_000
+        send("three", to = listOf(home))
+        now += 3 * MINUTE
+        home.outbox.moveTo(node.outbox)
+        assertFalse(node.outbox.flush())
+        assertEquals(listOf("one", "two"), node.texts())
     }
 
     @Test
@@ -351,6 +378,91 @@ class ClipRouterTest {
         office.disconnect()
         office.connect()
         assertEquals(Incoming.TAKE, office.sends("office again", createdAt = copiedAt - 1_000))
+    }
+
+    // endregion
+
+    // region Networks
+
+    /** The node: takes every clip, whoever is there, and delivers it within two minutes or not at all. */
+    private val given = mutableListOf<Clip>()
+    private var netHandledCopyAt = 0L
+    private val node = Outbox(
+        NetworkLink.ID, 0, { now }, transmit = { given.add(it) }, pausedThere = { false }, onHandled = { netHandledCopyAt = it }, isKept = true,
+    )
+    private val everybody = macs.map { it.outbox } + node
+
+    private fun fromNet(text: String, net: String = "home", isNewest: Boolean = true, age: Long = 0, createdAt: Long = now - age): Incoming {
+        val clip = clip(text, origin = "somebody", createdAt)
+        return router.receive(clip, node, NetCopy(net, isNewest, age)).also { if (it == Incoming.TAKE) router.taken(clip, node) }
+    }
+
+    @Test
+    fun theNodeGetsACopyOnce() {
+        val copiedAt = now
+        assertEquals(Fate.SENT, router.send(clip("one"), copiedAt, false, everybody) {}[node])
+        assertEquals("handed over, it isn't handed over again", Fate.HAS_IT, router.send(clip("one"), copiedAt, false, everybody) {}[node])
+        assertEquals("one", node.acknowledged(given.single().id)?.text)
+        assertEquals(copiedAt, netHandledCopyAt)
+        assertNull("the second device that confirms it", node.acknowledged(given.single().id))
+    }
+
+    @Test
+    fun aCopyNobodyInTheNetworkGotIsSentWhenTheAppIsOpenedLater() {
+        val copiedAt = now
+        router.send(clip("one"), copiedAt, false, everybody) {}
+        now += MINUTE
+        assertTrue("the node still has it", node.hasCopy(copiedAt))
+        now += MINUTE + 1
+        assertFalse(node.hasCopy(copiedAt))
+        assertEquals(Fate.SENT, router.send(clip("one", createdAt = copiedAt), copiedAt, false, everybody) {}[node])
+    }
+
+    @Test
+    fun aCopyFromANetworkIsNotPassedOn() {
+        assertEquals(Incoming.TAKE, fromNet("from the PC"))
+        assertEquals(setOf(Fate.HAS_IT), router.send(clip("from the PC"), now, false, everybody) {}.values.toSet())
+        assertEquals(emptyList<Clip>(), given + office.got + home.got)
+        now += 1_000
+        assertEquals("nor one from an old Mac", Incoming.TAKE, office.sends("from the Mac"))
+        assertEquals(setOf(Fate.HAS_IT), router.send(clip("from the Mac"), now, false, everybody) {}.values.toSet())
+    }
+
+    @Test
+    fun theNodeSaysWhatIsNewest() {
+        router.send(clip("ours"), now, false, everybody) {}
+        now += 1_000
+        assertEquals(Incoming.RECENT_ONLY, fromNet("older", isNewest = false))
+        assertEquals("whatever the clocks say", Incoming.TAKE, fromNet("newer", createdAt = now - HOUR))
+    }
+
+    /** Of an old Mac's copy the node knows nothing. */
+    @Test
+    fun aNetworksCopyAgainstAnOldMacs() {
+        assertEquals(Incoming.TAKE, office.sends("from the Mac"))
+        now += 10_000
+        assertEquals("copied before that", Incoming.RECENT_ONLY, fromNet("older", age = 60_000))
+        assertEquals("copied after that, by a clock that is behind", Incoming.TAKE, fromNet("newer", age = 5_000, createdAt = now - HOUR))
+        // And the other way round.
+        home.disconnect()
+        now += 1_000
+        home.connect()
+        assertEquals(Incoming.RECENT_ONLY, home.sends("even older", createdAt = now - 2 * HOUR))
+    }
+
+    /** Two Macs, each with a network of its own, share a clipboard through Universal Clipboard. */
+    @Test
+    fun theTwinFromAnotherNetworkIsIgnored() {
+        assertEquals(Incoming.TAKE, fromNet("one", net = "home"))
+        now += 3 * MINUTE
+        assertEquals("the other one was asleep", Incoming.IGNORE, fromNet("one", net = "office"))
+        assertEquals("one that is connected the old way", Incoming.IGNORE, office.sends("one"))
+        now += 20_000
+        assertEquals("copied once more there", Incoming.TAKE, fromNet("one", net = "home"))
+        // The same after an upgrade in the middle: the Mac sent it the old way, and its network brings it again.
+        assertEquals(Incoming.TAKE, home.sends("two"))
+        now += 20_000
+        assertEquals(Incoming.IGNORE, fromNet("two", net = "home"))
     }
 
     // endregion

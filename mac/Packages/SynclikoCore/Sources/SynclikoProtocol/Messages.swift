@@ -20,6 +20,12 @@ public struct Hello: Codable, Sendable, Equatable {
     public var paused: Bool?
     /// What this device can do beyond the first version of the protocol (see `Feature`). Absent before 0.5.
     public var features: [String]?
+    /// For going over to version 2 (docs/network) without a new pairing; since 0.6. This device's key there: SubjectPublicKeyInfo, base64url.
+    public var netKey: String?
+    /// Where the Mac listens for version 2.
+    public var netPort: Int?
+    /// The Mac's network, once it has let this phone in.
+    public var net: String?
 
     public init(protocolVersion: Int = SynclikoProtocol.version, deviceId: String, deviceName: String, platform: Platform, appVersion: String, paused: Bool? = nil, features: [String]? = nil) {
         self.protocolVersion = protocolVersion

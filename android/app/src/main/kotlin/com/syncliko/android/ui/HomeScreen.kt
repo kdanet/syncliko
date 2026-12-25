@@ -104,28 +104,27 @@ import com.syncliko.android.capture.CaptureEngine
 import com.syncliko.android.capture.ClipboardTileService
 import com.syncliko.android.core.LocalNetwork
 import com.syncliko.android.core.OemGuidance
+import com.syncliko.android.sync.Asking
 import com.syncliko.android.sync.ConnectionProblem
 import com.syncliko.android.sync.Controller
 import com.syncliko.android.sync.Fate
-import com.syncliko.android.sync.MacState
-import com.syncliko.android.sync.MacStatus
+import com.syncliko.android.sync.DeviceState
+import com.syncliko.android.sync.DeviceStatus
 import com.syncliko.android.sync.SendReport
 import com.syncliko.android.sync.SendResult
 import com.syncliko.android.sync.SyncStatus
-import com.syncliko.android.sync.macNames
+import com.syncliko.android.sync.deviceNames
 import com.syncliko.android.sync.overallStatus
-import com.syncliko.android.sync.status
-import com.syncliko.protocol.Endpoint
-import com.syncliko.transport.SyncClient
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(controller: Controller, onSendFiles: () -> Unit, onOpenSettings: () -> Unit) {
     val history = rememberHistoryList(controller)
-    val macs by controller.macs.collectAsStateWithLifecycle()
+    val devices by controller.devices.collectAsStateWithLifecycle()
+    val asking by controller.asking.collectAsStateWithLifecycle()
     val paused by controller.paused.collectAsStateWithLifecycle()
     val phoneKeyBroken by controller.phoneKeyBroken.collectAsStateWithLifecycle()
-    val status = overallStatus(macs, paused, phoneKeyBroken)
+    val status = overallStatus(devices, paused, phoneKeyBroken)
     val files by controller.files.log.collectAsStateWithLifecycle()
     val hasReceived = files.over.any { it.location != null }
     val setup = rememberSetup(controller)
@@ -138,15 +137,16 @@ fun HomeScreen(controller: Controller, onSendFiles: () -> Unit, onOpenSettings: 
         // One card, whatever it says: a second one inserted above it would appear out of sight, above the list.
         item(key = "status") {
             if (status == SyncStatus.NEEDS_PAIRING || status == SyncStatus.PHONE_KEY_BROKEN) {
-                ProblemCard(controller, macs, status == SyncStatus.PHONE_KEY_BROKEN, Modifier.animateItem())
+                ProblemCard(controller, devices, status == SyncStatus.PHONE_KEY_BROKEN, Modifier.animateItem())
             } else {
-                StatusCard(controller, macs, status, onSendFiles, Modifier.animateItem())
+                StatusCard(controller, devices, status, onSendFiles, Modifier.animateItem())
             }
         }
+        for (question in asking) item(key = "asking ${question.id}") { AskingCard(controller, question, Modifier.animateItem()) }
         item(key = "auto") { AutoSendCard(controller, onOpenSettings, Modifier.animateItem()) }
         if (setup.needed) item(key = "setup") { SetupCard(setup, Modifier.animateItem()) }
     }
-    fun LazyListScope.files() = fileItems(files, controller, macs, paused, history.now, setup.fileNotifications.takeIf { hasReceived }, setup.declineFileNotifications)
+    fun LazyListScope.files() = fileItems(files, controller, devices, paused, history.now, setup.fileNotifications.takeIf { hasReceived }, setup.declineFileNotifications)
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val topBar = @Composable {
         TopAppBar(
@@ -212,14 +212,14 @@ private fun SettingsButton(onClick: () -> Unit) {
 
 /** Nothing is connected, and it's something the user can fix. */
 @Composable
-private fun ProblemCard(controller: Controller, macs: List<MacState>, phoneKeyBroken: Boolean, modifier: Modifier) {
-    val several = macs.size > 1
-    // No Mac in particular is to blame for the key, so with several it's up to the user which one comes first.
-    val mac = if (phoneKeyBroken) macs.singleOrNull() else macs.firstOrNull { it.status == MacStatus.NEEDS_PAIRING }
+private fun ProblemCard(controller: Controller, devices: List<DeviceState>, phoneKeyBroken: Boolean, modifier: Modifier) {
+    val several = devices.size > 1
+    // No device in particular is to blame for the key, so with several it's up to the user which one comes first.
+    val device = if (phoneKeyBroken) devices.singleOrNull() else devices.firstOrNull { it.status == DeviceStatus.NEEDS_PAIRING }
     val (title, body) = when {
         phoneKeyBroken -> R.string.problem_key_title to (if (several) R.string.problem_key_body_many else R.string.problem_key_body)
-        mac?.problem == ConnectionProblem.MAC_FORGOT_PHONE -> R.string.problem_forgot_title to R.string.problem_forgot_body
-        mac?.problem == ConnectionProblem.PHONE_KEY_REPLACED -> R.string.pair_again_title to R.string.problem_newkey_body
+        device?.problem == ConnectionProblem.FORGOT_PHONE -> R.string.problem_forgot_title to R.string.problem_forgot_body
+        device?.problem == ConnectionProblem.PHONE_KEY_REPLACED -> R.string.pair_again_title to R.string.problem_newkey_body
         else -> R.string.problem_identity_title to R.string.problem_identity_body
     }
     val onColor = MaterialTheme.colorScheme.onErrorContainer
@@ -228,32 +228,32 @@ private fun ProblemCard(controller: Controller, macs: List<MacState>, phoneKeyBr
             Icon(Icons.Rounded.LinkOff, null, tint = onColor)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(title, mac?.label.orEmpty()), style = MaterialTheme.typography.titleMedium, color = onColor)
+                Text(stringResource(title, device?.label.orEmpty()), style = MaterialTheme.typography.titleMedium, color = onColor)
                 Text(stringResource(body), style = MaterialTheme.typography.bodyMedium, color = onColor)
             }
         }
         Button(
-            onClick = { controller.startAdding(replacing = mac) },
+            onClick = { controller.startAdding(replacing = device) },
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
             modifier = Modifier.align(Alignment.End),
         ) { Text(stringResource(R.string.action_pair_again)) }
-        if (several && !phoneKeyBroken) MacList(controller, macs.filter { it != mac }, onColor, online = onColor)
+        if (several && !phoneKeyBroken) DeviceList(controller, devices.filter { it != device }, onColor, online = onColor)
     }
 }
 
 @Composable
-private fun StatusCard(controller: Controller, macs: List<MacState>, status: SyncStatus, onSendFiles: () -> Unit, modifier: Modifier) {
+private fun StatusCard(controller: Controller, devices: List<DeviceState>, status: SyncStatus, onSendFiles: () -> Unit, modifier: Modifier) {
     val feedback = LocalFeedback.current
     val context = LocalContext.current
     val extras = Syncliko.colors
-    val several = macs.size > 1
+    val several = devices.size > 1
     val connected = status == SyncStatus.CONNECTED
-    val name = macNames(context, macs.filter { it.mac.enabled }.ifEmpty { macs }.map { it.label })
+    val name = deviceNames(context, devices.filter { it.enabled }.ifEmpty { devices }.map { it.label })
 
     val title = when (status) {
         SyncStatus.PAUSED -> stringResource(R.string.status_paused)
-        SyncStatus.PAUSED_ON_MAC ->
-            stringResource(R.string.status_paused_on_mac, macNames(context, macs.filter { it.status == MacStatus.PAUSED_THERE }.map { it.label }))
+        SyncStatus.PAUSED_THERE ->
+            stringResource(R.string.status_paused_there, deviceNames(context, devices.filter { it.status == DeviceStatus.PAUSED_THERE }.map { it.label }))
         SyncStatus.CONNECTED -> stringResource(R.string.status_connected)
         SyncStatus.CONNECTING -> stringResource(R.string.status_connecting)
         SyncStatus.ALL_OFF -> if (several) stringResource(R.string.status_all_off) else stringResource(R.string.status_off, name)
@@ -261,13 +261,9 @@ private fun StatusCard(controller: Controller, macs: List<MacState>, status: Syn
     }
     val subtitle = when (status) {
         SyncStatus.PAUSED, SyncStatus.ALL_OFF -> stringResource(R.string.status_paused_body)
-        SyncStatus.PAUSED_ON_MAC -> stringResource(R.string.status_paused_on_mac_body)
-        SyncStatus.CONNECTED -> {
-            val connection = macs.singleOrNull()?.connection as? SyncClient.State.Connected
-            // With several the list below tells.
-            val remote = connection?.endpoint?.kind == Endpoint.Kind.TAILSCALE
-            connection?.let { stringResource(if (remote) R.string.status_via_tailscale else R.string.status_via_wifi, name) }
-        }
+        SyncStatus.PAUSED_THERE -> stringResource(R.string.status_paused_there_body)
+        // With several the list below tells.
+        SyncStatus.CONNECTED -> devices.singleOrNull()?.let { stringResource(if (it.isRemote) R.string.status_via_tailscale else R.string.status_via_wifi, name) }
         SyncStatus.CONNECTING -> stringResource(R.string.status_looking_for, name)
         else -> stringResource(if (several) R.string.status_offline_hint_many else R.string.status_offline_hint)
     }
@@ -288,7 +284,7 @@ private fun StatusCard(controller: Controller, macs: List<MacState>, status: Syn
                         StatusDot(
                             color = when (status) {
                                 SyncStatus.CONNECTED -> extras.onHero
-                                SyncStatus.PAUSED, SyncStatus.PAUSED_ON_MAC, SyncStatus.ALL_OFF -> MaterialTheme.colorScheme.outline
+                                SyncStatus.PAUSED, SyncStatus.PAUSED_THERE, SyncStatus.ALL_OFF -> MaterialTheme.colorScheme.outline
                                 else -> extras.warning
                             },
                             pulsing = status == SyncStatus.CONNECTING || status == SyncStatus.OFFLINE,
@@ -304,20 +300,20 @@ private fun StatusCard(controller: Controller, macs: List<MacState>, status: Syn
                 if ((several && status != SyncStatus.PAUSED) || status == SyncStatus.ALL_OFF) {
                     Spacer(Modifier.height(12.dp))
                     val online = if (connected) extras.onHero else extras.online
-                    MacList(controller, macs, onColor, online, switches = status == SyncStatus.ALL_OFF)
+                    DeviceList(controller, devices, onColor, online, switches = status == SyncStatus.ALL_OFF)
                     // Why so many need pairing at once. Said here, not for each of them.
-                    if (macs.any { it.status == MacStatus.NEEDS_PAIRING && it.problem == ConnectionProblem.PHONE_KEY_REPLACED }) {
+                    if (devices.any { it.status == DeviceStatus.NEEDS_PAIRING && it.problem == ConnectionProblem.PHONE_KEY_REPLACED }) {
                         Text(stringResource(R.string.problem_newkey_body), color = onColorVariant, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                if (status != SyncStatus.PAUSED_ON_MAC && status != SyncStatus.ALL_OFF) {
+                if (status != SyncStatus.PAUSED_THERE && status != SyncStatus.ALL_OFF) {
                     // The two buttons don't always fit next to each other.
                     FlowRow(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         when (status) {
                             SyncStatus.PAUSED -> StatusButton(R.string.action_resume, Icons.Rounded.PlayArrow) { controller.setPaused(false) }
                             SyncStatus.OFFLINE -> {
                                 // The same button while an attempt runs, so a second tap can't hit something else.
-                                val trying = macs.any { it.connection is SyncClient.State.Connecting }
+                                val trying = devices.any { it.isTrying }
                                 StatusButton(R.string.conn_reconnect, Icons.Rounded.RestartAlt, busy = trying) { if (!trying) controller.reconnectNow() }
                             }
                             else -> {
@@ -339,6 +335,23 @@ private fun StatusCard(controller: Controller, macs: List<MacState>, status: Syn
     }
 }
 
+/** A server asks for the clipboard. The notification says the same, if notifications are allowed. */
+@Composable
+private fun AskingCard(controller: Controller, asking: Asking, modifier: Modifier) {
+    SectionCard(modifier, color = MaterialTheme.colorScheme.tertiaryContainer) {
+        val onColor = MaterialTheme.colorScheme.onTertiaryContainer
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.asks_title, asking.name), style = MaterialTheme.typography.titleMedium, color = onColor)
+            Text(stringResource(if (asking.isSecret) R.string.asks_secret else R.string.asks_body), style = MaterialTheme.typography.bodyMedium, color = onColor)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { controller.give(asking.id, yes = true) }) { Text(stringResource(R.string.asks_once)) }
+            TextButton(onClick = { controller.give(asking.id, yes = true, forTenMinutes = true) }) { Text(stringResource(R.string.asks_ten_minutes), color = onColor) }
+            TextButton(onClick = { controller.give(asking.id, yes = false) }) { Text(stringResource(R.string.asks_no), color = onColor) }
+        }
+    }
+}
+
 @Composable
 private fun StatusButton(
     text: Int,
@@ -355,8 +368,8 @@ private fun StatusButton(
 }
 
 fun sendResultText(context: Context, report: SendReport): String {
-    fun names(fate: Fate) = macNames(context, report.macs(fate))
-    val waiting = report.macs(Fate.WAITING).size
+    fun names(fate: Fate) = deviceNames(context, report.devices(fate))
+    val waiting = report.devices(Fate.WAITING).size
     return when (report.result) {
         SendResult.SENT ->
             if (waiting == 0) context.getString(R.string.send_sent, names(Fate.SENT))
@@ -368,7 +381,8 @@ fun sendResultText(context: Context, report: SendReport): String {
         SendResult.TOO_LARGE -> context.getString(R.string.send_too_large)
         SendResult.UNSUPPORTED -> context.getString(R.string.send_unsupported)
         SendResult.NOT_PAIRED -> context.getString(R.string.send_not_paired)
-        SendResult.PAUSED_ON_MAC -> context.getString(R.string.send_paused_on_mac, names(Fate.PAUSED))
+        SendResult.PAUSED_THERE -> context.getString(R.string.send_paused_there, names(Fate.PAUSED))
+        SendResult.OFFLINE -> context.getString(R.string.send_offline, names(Fate.WAITING))
         SendResult.ALL_OFF -> context.getString(R.string.send_all_off)
     }
 }
@@ -443,7 +457,7 @@ private class Setup(
 private fun rememberSetup(controller: Controller): Setup {
     val context = LocalContext.current
     val activity = LocalActivity.current
-    val macs by controller.macs.collectAsStateWithLifecycle()
+    val devices by controller.devices.collectAsStateWithLifecycle()
     val hosted by controller.hostedByAccessibility.collectAsStateWithLifecycle()
     var notificationsGranted by remember { mutableStateOf(true) }
     var notificationsDeclined by remember { mutableStateOf(controller.store.notificationsDeclined) }
@@ -489,7 +503,7 @@ private fun rememberSetup(controller: Controller): Setup {
         localNetwork = {
             askedAt = SystemClock.elapsedRealtime()
             requestLocalNetwork.launch(LocalNetwork.PERMISSION)
-        }.takeIf { !localNetwork && macs.none { it.isConnected } },
+        }.takeIf { !localNetwork && devices.none { it.isConnected } },
         notifications = allowNotifications.takeIf { !notificationsGranted && !notificationsDeclined },
         declineNotifications = {
             controller.store.notificationsDeclined = true
@@ -591,7 +605,7 @@ private fun requestTile(context: Context) {
     if (Build.VERSION.SDK_INT < 33) return
     context.getSystemService(StatusBarManager::class.java).requestAddTileService(
         ComponentName(context, ClipboardTileService::class.java),
-        context.getString(R.string.send_to_mac),
+        context.getString(R.string.send_to_devices),
         AndroidIcon.createWithResource(context, R.drawable.ic_tile),
         ContextCompat.getMainExecutor(context),
     ) { }

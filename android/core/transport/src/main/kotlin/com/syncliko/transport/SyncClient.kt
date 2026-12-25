@@ -222,6 +222,13 @@ class SyncClient(
         return false
     }
 
+    /** The key by which this phone is known in networks (see [Hello.netKey]). A Mac that knows what to do with it answers with its own. */
+    fun setNetKey(netKey: String?) {
+        if (hello.netKey == netKey) return
+        hello = hello.copy(netKey = netKey)
+        if (_state.value is State.Connected) session?.send(Message.HelloMsg(hello))
+    }
+
     /** Tells the Mac whether this phone takes clips right now, so it doesn't report copies as delivered. */
     fun setPaused(paused: Boolean) {
         if ((hello.paused ?: false) == paused) return

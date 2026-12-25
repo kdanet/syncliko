@@ -59,15 +59,14 @@ import com.syncliko.android.files.UNKNOWN_TYPE
 import com.syncliko.android.files.failureText
 import com.syncliko.android.files.progressText
 import com.syncliko.android.sync.Controller
-import com.syncliko.android.sync.MacState
-import com.syncliko.android.sync.MacStatus
-import com.syncliko.android.sync.status
+import com.syncliko.android.sync.DeviceState
+import com.syncliko.android.sync.DeviceStatus
 
 /** Files on their way and the last ones that are over. Not there at all while there are none. */
 fun LazyListScope.fileItems(
     log: FileLog,
     controller: Controller,
-    macs: List<MacState>,
+    devices: List<DeviceState>,
     paused: Boolean,
     now: LongState,
     /** Null if there's no need to ask for notifications. */
@@ -75,7 +74,6 @@ fun LazyListScope.fileItems(
     declineNotifications: () -> Unit,
 ) {
     if (log.isEmpty) return
-    val severalMacs = macs.size > 1
     item(key = "filesHeader") {
         SectionHeader(stringResource(R.string.files_title)) {
             if (log.underWay.size > 1) {
@@ -84,12 +82,12 @@ fun LazyListScope.fileItems(
         }
     }
     items(log.underWay, key = { it.id }, contentType = { "underWay" }) { file ->
-        FileUnderWay(file, macs.firstOrNull { it.id == file.macId }, severalMacs, paused, Modifier.animateItem()) {
+        FileUnderWay(file, devices.firstOrNull { it.id == file.macId }, paused, Modifier.animateItem(), onAllow = { controller.files.allow(file.id) }) {
             controller.files.cancel(listOf(file.id))
         }
     }
     items(log.over, key = { it.id }, contentType = { "over" }) { file ->
-        FileThatIsOver(file, severalMacs, now, Modifier.animateItem()) { controller.files.forget(file.id) }
+        FileThatIsOver(file, now, Modifier.animateItem()) { controller.files.forget(file.id) }
     }
     if (allowNotifications != null) {
         item(key = "filesNotifications") {
@@ -108,15 +106,16 @@ fun LazyListScope.fileItems(
 }
 
 @Composable
-private fun FileUnderWay(file: FileItem, mac: MacState?, severalMacs: Boolean, paused: Boolean, modifier: Modifier, onCancel: () -> Unit) {
+private fun FileUnderWay(file: FileItem, device: DeviceState?, paused: Boolean, modifier: Modifier, onAllow: () -> Unit, onCancel: () -> Unit) {
     val isMoving = file.status == FileStatus.MOVING
     val caption = when {
-        isMoving -> progressText(LocalContext.current, file) + " · " + direction(file, severalMacs)
+        isMoving -> progressText(LocalContext.current, file) + " · " + direction(file)
+        file.status == FileStatus.ASKING -> stringResource(R.string.file_asking, file.mac)
         // It won't go on by itself.
-        mac?.status == MacStatus.OFF || mac?.status == MacStatus.NEEDS_PAIRING -> shortStatus(mac)
+        device?.status == DeviceStatus.OFF || device?.status == DeviceStatus.NEEDS_PAIRING -> shortStatus(device)
         paused -> stringResource(R.string.file_waiting_resume)
-        mac?.status == MacStatus.PAUSED_THERE -> stringResource(R.string.status_paused_on_mac, file.mac)
-        mac?.status == MacStatus.CONNECTED -> stringResource(R.string.file_waiting_turn)
+        device?.holdsFiles == true -> stringResource(R.string.status_paused_there, file.mac)
+        device?.isConnected == true -> stringResource(R.string.file_waiting_turn)
         else -> stringResource(R.string.file_waiting, file.mac)
     }
     FileRow(file, caption, modifier, onClick = null, below = {
@@ -128,6 +127,7 @@ private fun FileUnderWay(file: FileItem, mac: MacState?, severalMacs: Boolean, p
             isMoving && file.size == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
         }
     }) {
+        if (file.status == FileStatus.ASKING) TextButton(onClick = onAllow) { Text(stringResource(R.string.action_accept)) }
         IconButton(onClick = onCancel) {
             Icon(Icons.Rounded.Close, stringResource(R.string.file_cancel, file.name), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -135,14 +135,14 @@ private fun FileUnderWay(file: FileItem, mac: MacState?, severalMacs: Boolean, p
 }
 
 @Composable
-private fun FileThatIsOver(file: FileItem, severalMacs: Boolean, now: LongState, modifier: Modifier, onRemove: () -> Unit) {
+private fun FileThatIsOver(file: FileItem, now: LongState, modifier: Modifier, onRemove: () -> Unit) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
     val shareFailed = stringResource(R.string.file_gone)
     val open = file.location?.let { location -> { context.startActivity(OpenFileActivity.intent(context, location.toUri())) } }
     val caption = if (file.status == FileStatus.DONE) {
         listOfNotNull(
-            direction(file, severalMacs),
+            direction(file),
             file.size?.let { Formatter.formatShortFileSize(context, it) },
             timeAgo(file.at, now.longValue),
         ).joinToString(" · ")
@@ -178,12 +178,7 @@ private fun FileThatIsOver(file: FileItem, severalMacs: Boolean, now: LongState,
 }
 
 @Composable
-private fun direction(file: FileItem, severalMacs: Boolean): String = when {
-    file.received && severalMacs -> stringResource(R.string.history_from, file.mac)
-    file.received -> stringResource(R.string.history_from_mac)
-    severalMacs -> stringResource(R.string.history_to, file.mac)
-    else -> stringResource(R.string.history_to_mac)
-}
+private fun direction(file: FileItem): String = stringResource(if (file.received) R.string.history_from else R.string.history_to, file.mac)
 
 @Composable
 private fun FileRow(

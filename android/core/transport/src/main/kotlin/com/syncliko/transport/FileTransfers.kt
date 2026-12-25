@@ -227,6 +227,21 @@ class FileTransfers internal constructor(
         publish()
     }
 
+    /**
+     * The Mac is reached another way from now on. [take] gets the files it hasn't got completely, still open; otherwise like [discard].
+     * What was coming from there isn't cancelled: the Mac sends it again the other way, unless it hears that nobody wants it.
+     */
+    fun handOver(take: (List<FileSource>) -> Unit) {
+        change {
+            val unfinished = outgoing.map { it.source }
+            link?.session?.dropFileData()
+            outgoing.clear()
+            incoming?.let(::drop)
+            take(unfinished)
+        }
+        discard()
+    }
+
     // For SyncClient
 
     internal fun attach(session: Session, peer: Hello) = change {

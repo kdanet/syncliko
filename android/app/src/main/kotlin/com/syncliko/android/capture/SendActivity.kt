@@ -27,7 +27,7 @@ import com.syncliko.android.files.isPreview
 import com.syncliko.android.files.nameAndSize
 import com.syncliko.android.files.sharedAs
 import com.syncliko.android.sync.SendResult
-import com.syncliko.android.sync.macNames
+import com.syncliko.android.sync.deviceNames
 import com.syncliko.android.ui.SendFiles
 import com.syncliko.android.ui.SynclikoTheme
 import com.syncliko.android.ui.toast
@@ -35,8 +35,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Behind "Send to Mac" in the text-selection menu (`PROCESS_TEXT`) and the share sheet (`SEND`, `SEND_MULTIPLE`). Text and an
- * image go like a copy, to every Mac; everything else is a file for one of them. Invisible as long as there's nothing to ask or
+ * Behind "Send to my devices" in the text-selection menu (`PROCESS_TEXT`) and the share sheet (`SEND`, `SEND_MULTIPLE`). Text and an
+ * image go like a copy, to every device; everything else is a file for one of them. Invisible as long as there's nothing to ask or
  * to wait for. Tells how it went in a toast and finishes. It stays that long because without the notification permission
  * Android shows toasts only while an app is in front.
  */
@@ -199,24 +199,24 @@ private fun Activity.noTransition(open: Boolean) {
     }
 }
 
-/** Quick Settings tile: one tap sends the phone's clipboard to every Mac. */
+/** Quick Settings tile: one tap sends the phone's clipboard to every device. */
 class ClipboardTileService : TileService() {
     private val controller get() = (application as SynclikoApp).controller
 
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.apply {
-            val macs = controller.macs.value
-            val connected = macs.filter { it.isConnected }
+            val devices = controller.devices.value
+            val connected = devices.filter { it.isConnected }
             state = when {
-                macs.isEmpty() -> Tile.STATE_UNAVAILABLE
+                devices.isEmpty() -> Tile.STATE_UNAVAILABLE
                 connected.isNotEmpty() -> Tile.STATE_ACTIVE
                 else -> Tile.STATE_INACTIVE
             }
             subtitle = when {
-                macs.isEmpty() -> getString(R.string.tile_not_paired)
-                connected.isNotEmpty() -> macNames(this@ClipboardTileService, connected.map { it.label })
-                macs.none { it.mac.enabled } -> getString(R.string.tile_off)
+                devices.isEmpty() -> getString(R.string.tile_not_paired)
+                connected.isNotEmpty() -> deviceNames(this@ClipboardTileService, connected.map { it.label })
+                devices.none { it.enabled } -> getString(R.string.tile_off)
                 else -> getString(R.string.tile_offline)
             }
             updateTile()

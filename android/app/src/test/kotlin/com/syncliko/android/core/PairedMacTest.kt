@@ -17,7 +17,7 @@ class PairedMacTest {
     fun everythingSurvivesAStart() {
         val macs = listOf(
             PairedMac(target("a", "Danil’s \"MacBook\""), handledCopyAt = 123, usedInvite = "beef"),
-            PairedMac(target("b", key = 2), enabled = false, needsPairing = true),
+            PairedMac(target("b", key = 2), enabled = false, needsPairing = true, netKey = "K"),
         )
         assertEquals(macs, SavedMacs.decode(SavedMacs.encode(macs)))
         assertEquals(emptyList<PairedMac>(), SavedMacs.decode(SavedMacs.encode(emptyList())))

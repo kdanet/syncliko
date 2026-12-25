@@ -25,7 +25,7 @@ data class HistoryItem(
     val delivered: Boolean = true,
     /** The beginning of the text on one line. */
     val preview: String = "",
-    /** The Macs that confirmed it, by name. Clips from before 0.5 don't have these two: there was only one Mac. */
+    /** The devices that confirmed it, by name. Clips from before 0.5 don't have these two: there was only one Mac. */
     val deliveredTo: List<String> = emptyList(),
     /** The Mac it came from, by name. */
     val from: String? = null,
@@ -37,7 +37,7 @@ data class HistoryItem(
         private const val PREVIEW_CHARS = 300
         private val WHITESPACE = Regex("\\s+")
 
-        /** @param from the name of the Mac that sent it; null for a copy made on this phone, which no Mac has yet. */
+        /** @param from the name of the device that sent it; null for a copy made on this phone, which nobody else has yet. */
         fun of(clip: Clip, from: String?) = HistoryItem(
             clip.header,
             received = from != null,

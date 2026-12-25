@@ -13,6 +13,8 @@ public struct PairedDevice: Codable, Sendable, Equatable, Identifiable, Hashable
     public var pairedAt: Date
     /// When it was last connected; nil for devices saved before 0.4 that haven't connected since.
     public var lastSeen: Date?
+    /// Its key in version 2 of the protocol, from when this Mac let it in there until it has come that way; then this pairing is over.
+    public var netKey: String?
 
     public init(fingerprint: Data, deviceId: String, name: String, platform: Platform, pairedAt: Date = Date()) {
         self.fingerprintHex = fingerprint.hexString
@@ -67,6 +69,8 @@ public final class SyncServer: @unchecked Sendable {
         /// Tried when another program holds `preferredPort`, before taking any free port; 0 for none.
         public var fallbackPort: UInt16
         public var bonjourName: String?
+        /// Listens at this address only; nil for all.
+        public var bind: String?
         /// How to keep received files; nil if this Mac neither takes nor sends any.
         public var files: FileHandling?
 
@@ -100,6 +104,15 @@ public final class SyncServer: @unchecked Sendable {
         case pairingFinished(PairedDevice?, candidate: UUID?, reason: String?)
     }
 
+    /// Where a device that this Mac let into its network finds it (docs/network).
+    public struct NetworkInfo: Sendable, Equatable {
+        public var key: Data
+        public var port: UInt16
+        public var net: String
+
+        public init(key: Data, port: UInt16, net: String) { (self.key, self.port, self.net) = (key, port, net) }
+    }
+
     private struct PairingWindow {
         var token: Data
         var expiresAt: Date
@@ -120,6 +133,8 @@ public final class SyncServer: @unchecked Sendable {
     private var listener: NWListener?
     private var sessions: [UUID: (session: SyncSession, role: SessionRole)] = [:]
     private var trusted: Set<Data> = []
+    /// What a device that knows version 2 of the protocol is told about it.
+    private var networks: [Data: NetworkInfo] = [:]
     /// Files on their way to and from each paired device; they outlive its connections.
     private var fileTransfers: [Data: FileTransfers] = [:]
     /// Guarded by a mutex (not `queue`) so it can be opened from any thread, including event handlers.
@@ -168,6 +183,7 @@ public final class SyncServer: @unchecked Sendable {
     public func setTrusted(_ fingerprints: Set<Data>) {
         queue.async { [self] in
             trusted = fingerprints
+            networks = networks.filter { fingerprints.contains($0.key) }
             // Drop sessions of devices that were removed.
             for (id, entry) in sessions {
                 let fp: Data? = switch entry.role {
@@ -187,6 +203,40 @@ public final class SyncServer: @unchecked Sendable {
         }
     }
 
+    /// Says hello to a device again, with the way to the network it has been let into.
+    public func setNetwork(_ info: NetworkInfo, for fingerprint: Data) {
+        queue.async { [self] in
+            guard trusted.contains(fingerprint), networks[fingerprint] != info else { return }
+            networks[fingerprint] = info
+            for entry in sessions.values where entry.session.peerFingerprint == fingerprint {
+                switch entry.role {
+                case .authenticated, .trusted: entry.session.send(.hello(hello(for: fingerprint)))
+                default: break
+                }
+            }
+        }
+    }
+
+    /// The device has come over to version 2, so its pairing here is over. Unlike one that was removed, it isn't told so.
+    public func release(_ fingerprint: Data) {
+        queue.async { [self] in
+            trusted.remove(fingerprint)
+            networks[fingerprint] = nil
+            for (id, entry) in sessions where entry.session.peerFingerprint == fingerprint {
+                if case .awaitingConfirmation = entry.role { continue }
+                entry.session.close(reason: "moved to version 2")
+                sessions[id] = nil
+            }
+            fileTransfers.removeValue(forKey: fingerprint)?.discard()
+        }
+    }
+
+    private func hello(for fingerprint: Data?) -> Hello {
+        var hello = hello
+        if let info = fingerprint.flatMap({ networks[$0] }) { (hello.netKey, hello.netPort, hello.net) = (info.key.base64URLEncoded, Int(info.port), info.net) }
+        return hello
+    }
+
     /// Tells connected devices whether this Mac takes clips right now, so they don't report copies as sent.
     public func setPaused(_ paused: Bool) {
         queue.async { [self] in
@@ -195,7 +245,7 @@ public final class SyncServer: @unchecked Sendable {
             for entry in sessions.values {
                 switch entry.role {
                 // Trusted: got our first hello already and is about to answer it.
-                case .authenticated, .trusted: entry.session.send(.hello(hello))
+                case .authenticated, .trusted: entry.session.send(.hello(hello(for: entry.session.peerFingerprint)))
                 default: break
                 }
             }
@@ -332,7 +382,12 @@ public final class SyncServer: @unchecked Sendable {
         params.allowLocalEndpointReuse = false
         let listener: NWListener
         do {
-            listener = port == 0 ? try NWListener(using: params) : try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
+            if let bind = configuration.bind {
+                params.requiredLocalEndpoint = .hostPort(host: .init(bind), port: NWEndpoint.Port(rawValue: port) ?? .any)
+                listener = try NWListener(using: params)
+            } else {
+                listener = port == 0 ? try NWListener(using: params) : try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
+            }
         } catch {
             if port != 0 { startListener(port: nextPort(after: port)) } else { onEvent(.listenerFailed("\(error)")) }
             return
@@ -452,12 +507,11 @@ public final class SyncServer: @unchecked Sendable {
 
     private func handle(_ event: SyncSession.Event, from session: SyncSession) {
         guard let role = sessions[session.id]?.role else { return }
-        let me = hello
         switch (event, role) {
         case (.secured(let fp), .provisional):
             if trusted.contains(fp) {
                 sessions[session.id]?.role = .trusted
-                session.send(.hello(me))
+                session.send(.hello(hello(for: fp)))
                 deadline(session, seconds: 15) {
                     switch $0 {
                     case .authenticated, .awaitingConfirmation: true

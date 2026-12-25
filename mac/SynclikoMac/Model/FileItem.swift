@@ -1,4 +1,5 @@
 import Foundation
+import SynclikoNetwork
 import SynclikoTransport
 
 /// A row in Files: a file on its way to or from a device, or one of the latest that are through.
@@ -8,6 +9,8 @@ struct FileItem: Identifiable, Codable, Equatable {
         case preparing
         /// For the files before it, for the device, or for syncing to be resumed.
         case waiting
+        /// A server wants to send it, and the user decides.
+        case asking
         case moving
         case finished
         /// Syncliko quit halfway.
@@ -26,7 +29,7 @@ struct FileItem: Identifiable, Codable, Equatable {
         case unsupported
         case failed
 
-        var isUnfinished: Bool { [.preparing, .waiting, .moving].contains(self) }
+        var isUnfinished: Bool { [.preparing, .waiting, .asking, .moving].contains(self) }
 
         init(_ state: FileTransfer.State) {
             self = switch state {
@@ -41,12 +44,27 @@ struct FileItem: Identifiable, Codable, Equatable {
             case .failed(.failed): .failed
             }
         }
+
+        init(_ state: NetworkTransfer.State) {
+            self = switch state {
+            case .waiting: .waiting
+            case .asking: .asking
+            case .moving: .moving
+            case .done: .finished
+            case .failed(.cancelled): .cancelled
+            case .failed(.noSpace): .noSpace
+            case .failed(.changed): .changed
+            case .failed(.unreadable): .unreadable
+            case .failed(.interrupted): .interrupted
+            case .failed(.damaged), .failed(.failed): .failed
+            }
+        }
     }
 
     let id: String
     var name: String
     let direction: HistoryItem.Direction
-    let deviceID: PairedDevice.ID
+    var deviceID: Device.ID
     let deviceName: String
     /// What is sent (for a zip, the folder it's made of), or where the received file is.
     var url: URL?
@@ -65,7 +83,7 @@ struct FileItem: Identifiable, Codable, Equatable {
     /// Why the file didn't get there; nil if it did or still may.
     var problem: String? {
         switch state {
-        case .preparing, .waiting, .moving, .finished: nil
+        case .preparing, .waiting, .asking, .moving, .finished: nil
         case .interrupted: String(localized: "Interrupted")
         case .cancelled: String(localized: "Cancelled on \(deviceName)")
         case .noSpace: direction == .sent ? String(localized: "Not enough space on \(deviceName)") : String(localized: "Not enough space on this Mac")
@@ -84,6 +102,7 @@ struct FileItem: Identifiable, Codable, Equatable {
         switch state {
         case .preparing: return String(localized: "Preparing…")
         case .waiting: return (isNext ? holdup(device: device, isPaused: isPaused) : nil) ?? String(localized: "Queued")
+        case .asking: return String(localized: "\(deviceName) wants to send this file")
         case .moving: return withDevice(progress)
         default: return withDevice(now.timeIntervalSince(date) < 60
                                    ? String(localized: "just now")
@@ -93,11 +112,13 @@ struct FileItem: Identifiable, Codable, Equatable {
 
     /// What the user has to do before it can go; nil if nothing.
     func holdup(device: DeviceState?, isPaused: Bool) -> String? {
-        if state == .moving { return nil }
+        if state == .moving || state == .asking { return nil }
         // What has begun is finished also during a pause.
         if bytes == 0, isPaused { return String(localized: "Waits until you resume syncing") }
-        guard device?.online == true else { return String(localized: "Waiting for \(deviceName). Turn on its screen.") }
-        return bytes == 0 && device?.paused == true ? String(localized: "Waits: syncing is paused on \(deviceName)") : nil
+        guard let device, device.online, device.isOff != true else {
+            return device == nil || device?.device.kind == .phone ? String(localized: "Waiting for \(deviceName). Turn on its screen.") : String(localized: "Waiting for \(deviceName)")
+        }
+        return bytes == 0 && device.paused ? String(localized: "Waits: syncing is paused on \(deviceName)") : nil
     }
 
     private func withDevice(_ text: String) -> String {

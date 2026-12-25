@@ -1,14 +1,19 @@
 import AppKit
-import SynclikoTransport
+import SynclikoProtocol
 import UserNotifications
 
-/// Notifications about files. (Clips need none: they are simply there when you paste.)
+/// Notifications about files, and about what devices do that the user should know or decide. (Clips need none: they are simply there when you paste.)
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
     /// Tests must not put anything on the user's screen.
     private let isEnabled = !AppEnvironment.isUnderTest
     private nonisolated static let received = "received", showInFinder = "showInFinder", paths = "paths"
+    /// The other kinds of notifications, their buttons, and whom or what they are about.
+    private nonisolated static let devices = "devices", offer = "offer", clipRequest = "clipRequest", fileRequest = "fileRequest", yes = "yes", no = "no", subject = "subject"
+    private weak var model: AppModel?
+
+    func attach(_ model: AppModel) { self.model = model }
 
     /// Called before the app has finished launching: a click on a notification may be what launches it.
     func start() {
@@ -16,7 +21,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let show = UNNotificationAction(identifier: Self.showInFinder, title: String(localized: "Show in Finder"))
-        center.setNotificationCategories([UNNotificationCategory(identifier: Self.received, actions: [show], intentIdentifiers: [])])
+        func action(_ id: String, _ title: String.LocalizationValue) -> UNNotificationAction { UNNotificationAction(identifier: id, title: String(localized: title)) }
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.received, actions: [show], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.devices, actions: [], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.offer, actions: [action(Self.yes, "Copy")], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.clipRequest, actions: [action(Self.yes, "Give Once"), action(Self.no, "Don’t Give")], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.fileRequest, actions: [action(Self.yes, "Accept"), action(Self.no, "Decline")], intentIdentifiers: []),
+        ])
     }
 
     /// macOS asks the user only the first time.
@@ -28,7 +40,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // MARK: Telling
 
     /// Devices that files wait for, as far as the user was told.
-    private var waiting: Set<PairedDevice.ID> = []
+    private var waiting: Set<Device.ID> = []
 
     /// Files that arrived or failed.
     func tell(_ items: [FileItem]) {
@@ -38,8 +50,51 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Somebody changed who shares the clipboard.
+    func tellDevices(_ title: String, _ message: String) { post(Self.content([title], message, Self.devices)) }
+
+    /// A server copied something. It isn't put on the clipboard: a command there shouldn't end up in a terminal here unnoticed.
+    func tellOffer(_ clip: Clip, from name: String) {
+        // The latest one only: a server could copy something every second.
+        post(Self.content([String(localized: "Copied on \(name)")], Self.preview(clip), Self.offer, about: clip.id), id: "offer-\(name)")
+    }
+
+    static func preview(_ clip: Clip) -> String {
+        if clip.header.sensitive { return String(localized: "Password or code") }
+        guard clip.kind != .image else { return String(localized: "Image") }
+        return String((clip.text ?? "").prefix(200))
+    }
+
+    func tellRequest(_ id: Device.ID, _ name: String) {
+        post(Self.content([Self.asks(name)], Self.gets(isSecret: model?.isLastCopySecret == true), Self.clipRequest, about: id), id: Self.requestID(id))
+    }
+
+    static func gets(isSecret: Bool) -> String {
+        isSecret ? String(localized: "It gets what you copied last: a password or code.") : String(localized: "It gets what you copied last.")
+    }
+
+    static func asks(_ name: String) -> String { String(localized: "\(name) asks for the clipboard") }
+
+    func tellFileRequest(_ item: FileItem) {
+        post(Self.content([item.name], String(localized: "\(item.deviceName) wants to send this file"), Self.fileRequest, about: item.id), id: Self.requestID(item.id))
+    }
+
+    /// It has been answered, or nobody waits for it any more.
+    func withdrawRequest(_ id: String) {
+        guard isEnabled else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.requestID(id)])
+    }
+
+    private static func requestID(_ id: String) -> String { "request-\(id)" }
+
+    private static func content(_ names: [String], _ body: String, _ category: String, about id: String = "") -> UNMutableNotificationContent {
+        let content = content(names, body)
+        (content.categoryIdentifier, content.userInfo) = (category, [subject: id])
+        return content
+    }
+
     /// Files that can't go before the user does something: turns on the device's screen or resumes syncing.
-    func tellWaiting(_ names: [String], _ reason: String, for device: PairedDevice) {
+    func tellWaiting(_ names: [String], _ reason: String, for device: Device) {
         let content = Self.content(names, reason)
         content.sound = nil
         waiting.insert(device.id)
@@ -47,7 +102,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// A file is moving or none is left, so that notification is out of date.
-    func stopWaiting(for device: PairedDevice.ID) {
+    func stopWaiting(for device: Device.ID) {
         waiting.remove(device)
         #if DEBUG
         guard isEnabled else { return withdrawn.append(device) }
@@ -55,7 +110,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.waitingID(device)])
     }
 
-    private static func waitingID(_ device: PairedDevice.ID) -> String { "waiting-\(device)" }
+    private static func waitingID(_ device: Device.ID) -> String { "waiting-\(device)" }
 
     private static func received(_ files: [FileItem]) -> UNMutableNotificationContent {
         let content = content(files.map(\.name), String(localized: "Received from \(files[0].deviceName)"))
@@ -91,14 +146,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// What a test run would have shown.
     private(set) var skipped: [UNMutableNotificationContent] = []
     /// The devices whose "Waiting for…" it would have taken back.
-    private(set) var withdrawn: [PairedDevice.ID] = []
+    private(set) var withdrawn: [Device.ID] = []
     #endif
 
     // MARK: Clicks
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
-        let paths = response.notification.request.content.userInfo[Self.paths] as? [String] ?? [], action = response.actionIdentifier
-        DispatchQueue.main.async { MainActor.assumeIsolated { self.clicked(action, on: paths.map { URL(fileURLWithPath: $0) }) } }
+        let content = response.notification.request.content, category = content.categoryIdentifier, action = response.actionIdentifier
+        let paths = content.userInfo[Self.paths] as? [String] ?? [], subject = content.userInfo[Self.subject] as? String
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if let subject { self.clicked(action, category, subject) } else { self.clicked(action, on: paths.map { URL(fileURLWithPath: $0) }) }
+            }
+        }
         done()
     }
 
@@ -106,6 +166,22 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler present: @escaping (UNNotificationPresentationOptions) -> Void) {
         present([.banner, .list, .sound])
+    }
+
+    private func clicked(_ action: String, _ category: String, _ subject: String) {
+        AppDelegate.calledFromOutside()
+        let isYes = action == Self.yes, isAnswer = isYes || action == Self.no
+        switch category {
+        case Self.offer: if let offer = model?.network.offers.first(where: { $0.id == subject }) { model?.take(offer) }
+        case Self.clipRequest where isAnswer:
+            guard let request = model?.network.requests.first(where: { $0.id == subject }) else { return }
+            if isYes { model?.give(request) } else { model?.network.refuse(request.id) }
+        case Self.fileRequest where isAnswer:
+            guard let item = model?.files.item(subject), item.state == .asking else { return }
+            if isYes { model?.files.accept(item) } else { model?.files.cancel([item]) }
+        case Self.fileRequest: WindowPresenter.shared.showSettings(.recent)
+        default: WindowPresenter.shared.showSettings(.devices)
+        }
     }
 
     private func clicked(_ action: String, on files: [URL]) {

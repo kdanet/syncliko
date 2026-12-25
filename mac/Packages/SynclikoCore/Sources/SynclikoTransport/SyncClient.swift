@@ -89,6 +89,14 @@ public final class SyncClient: @unchecked Sendable {
     public func sendFile(_ file: OutgoingFile) { queue.async { [self] in files?.send(file) } }
     public func cancelFile(_ id: String) { queue.async { [self] in files?.cancel(id) } }
 
+    /// Tells the server this client's key in version 2 of the protocol, now or with the next hello.
+    public func setNetKey(_ key: Data) {
+        queue.async { [self] in
+            hello.netKey = key.base64URLEncoded
+            if greeted == session?.id { session?.send(.hello(hello)) }
+        }
+    }
+
     public func setPaused(_ paused: Bool) {
         queue.async { [self] in
             hello.paused = paused

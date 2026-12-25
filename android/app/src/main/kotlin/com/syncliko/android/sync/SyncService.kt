@@ -29,8 +29,6 @@ import com.syncliko.android.files.FileItem
 import com.syncliko.android.files.FileNotifications
 import com.syncliko.android.files.progressText
 import com.syncliko.android.ui.MainActivity
-import com.syncliko.protocol.Endpoint
-import com.syncliko.transport.SyncClient
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,7 +42,7 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 /**
- * Foreground service that keeps the connections to the Macs alive, so Mac → phone copies land
+ * Foreground service that keeps the connections to the other devices alive, so their copies land
  * instantly even when the app is in the background.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -63,7 +61,7 @@ class SyncService : LifecycleService() {
         FileNotifications.createChannel(this)
         val files = controller.files.busy.value
         val first = if (files.isEmpty()) {
-            buildStatus(model(controller.macs.value, controller.paused.value, controller.phoneKeyBroken.value, controller.capture.status.value))
+            buildStatus(model(controller.devices.value, controller.paused.value, controller.phoneKeyBroken.value, controller.capture.status.value))
         } else {
             buildProgress(files)
         }
@@ -79,7 +77,7 @@ class SyncService : LifecycleService() {
     }
 
     private suspend fun showNotifications() {
-        val status = combine(controller.macs, controller.paused, controller.phoneKeyBroken, controller.capture.status, ::model)
+        val status = combine(controller.devices, controller.paused, controller.phoneKeyBroken, controller.capture.status, ::model)
             .distinctUntilChanged()
             // While the screen is off the connection sleeps on purpose; nobody sees the notification.
             .combine(controller.dozing) { model, dozing -> model.takeUnless { dozing } }
@@ -183,30 +181,29 @@ class SyncService : LifecycleService() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    private fun title(macs: List<MacState>, status: SyncStatus): String {
-        fun names(which: MacStatus) = macNames(this, macs.filter { it.status == which }.map { it.label })
+    private fun title(devices: List<DeviceState>, status: SyncStatus): String {
+        fun names(which: DeviceStatus) = deviceNames(this, devices.filter { it.status == which }.map { it.label })
         return when (status) {
             SyncStatus.PAUSED -> getString(R.string.notif_paused)
-            SyncStatus.PAUSED_ON_MAC -> getString(R.string.status_paused_on_mac, names(MacStatus.PAUSED_THERE))
+            SyncStatus.PAUSED_THERE -> getString(R.string.status_paused_there, names(DeviceStatus.PAUSED_THERE))
             SyncStatus.CONNECTED -> {
-                val only = macs.singleOrNull { it.status == MacStatus.CONNECTED }?.connection as? SyncClient.State.Connected
-                val remote = only?.endpoint?.kind == Endpoint.Kind.TAILSCALE
-                getString(if (remote) R.string.notif_connected_tailscale else R.string.notif_connected, names(MacStatus.CONNECTED))
+                val isRemote = devices.singleOrNull { it.status == DeviceStatus.CONNECTED }?.isRemote == true
+                getString(if (isRemote) R.string.notif_connected_tailscale else R.string.notif_connected, names(DeviceStatus.CONNECTED))
             }
-            SyncStatus.CONNECTING -> getString(R.string.notif_connecting, names(MacStatus.CONNECTING))
-            else -> getString(R.string.notif_waiting, macNames(this, macs.filter { it.mac.enabled }.map { it.label }))
+            SyncStatus.CONNECTING -> getString(R.string.notif_connecting, names(DeviceStatus.CONNECTING))
+            else -> getString(R.string.notif_waiting, deviceNames(this, devices.filter { it.enabled }.map { it.label }))
         }
     }
 
     private data class NotificationModel(val connected: Boolean, val paused: Boolean, val important: Boolean, val title: String, val text: String?)
 
-    private fun model(macs: List<MacState>, paused: Boolean, keyBroken: Boolean, capture: CaptureEngine.Status): NotificationModel {
-        val problem = overallStatus(macs, paused = false, keyBroken) in setOf(SyncStatus.NEEDS_PAIRING, SyncStatus.PHONE_KEY_BROKEN)
+    private fun model(devices: List<DeviceState>, paused: Boolean, keyBroken: Boolean, capture: CaptureEngine.Status): NotificationModel {
+        val problem = overallStatus(devices, paused = false, keyBroken) in setOf(SyncStatus.NEEDS_PAIRING, SyncStatus.PHONE_KEY_BROKEN)
         return NotificationModel(
-            connected = macs.any { it.isConnected },
+            connected = devices.any { it.isConnected },
             paused = paused,
             important = problem || (capture.proPending && !capture.accessibilityOn),
-            title = title(macs, overallStatus(macs, paused, keyBroken)),
+            title = title(devices, overallStatus(devices, paused, keyBroken)),
             text = when {
                 problem -> getString(R.string.notif_problem)
                 paused -> null

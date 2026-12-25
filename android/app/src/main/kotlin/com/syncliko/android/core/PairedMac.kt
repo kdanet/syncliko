@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 
-/** A Mac this phone is paired with, as it's remembered between starts. */
+/** A Mac with Syncliko 0.5 or older that this phone is paired with, as it's remembered between starts. Everybody else is a [NetDevice]. */
 data class PairedMac(
     val target: MacTarget,
     /** Switched off, it's not connected and gets no copies. */
@@ -20,6 +20,8 @@ data class PairedMac(
     val usedInvite: String? = null,
     /** This phone had to make a new key after they were paired. The Mac doesn't know that one. */
     val needsPairing: Boolean = false,
+    /** Its key in the network it has let this phone into (0.6). Once it's connected there, this entry has done its job. */
+    val netKey: String? = null,
 ) {
     val id: String get() = target.deviceId
     val name: String get() = target.name
@@ -57,6 +59,7 @@ object SavedMacs {
         val handledCopyAt: Long = 0,
         val usedInvite: String? = null,
         val needsPairing: Boolean = false,
+        val netKey: String? = null,
     )
 
     fun encode(macs: List<PairedMac>): String = json.encodeToString(macs.map { mac ->
@@ -69,6 +72,7 @@ object SavedMacs {
             mac.handledCopyAt,
             mac.usedInvite,
             mac.needsPairing,
+            mac.netKey,
         )
     })
 
@@ -87,6 +91,6 @@ object SavedMacs {
             base64UrlDecode(fingerprint) ?: return null,
             endpoints.map { e -> HostPort(e.host, e.port, Endpoint.Kind.entries.firstOrNull { it.name == e.kind } ?: Endpoint.Kind.LAN) },
         )
-        return PairedMac(target, enabled, handledCopyAt, usedInvite, needsPairing)
+        return PairedMac(target, enabled, handledCopyAt, usedInvite, needsPairing, netKey)
     }
 }

@@ -57,7 +57,7 @@ fun sharedFileName(displayName: String?, lastSegment: String?, type: String?, ex
     return "$name.$extension"
 }
 
-/** The type of a received file as this phone sees it. What the Mac calls it doesn't count: it would decide which app opens it. */
+/** The type of a received file as this phone sees it. What the other device calls it doesn't count: it would decide which app opens it. */
 fun typeByName(name: String, typeOf: (extension: String) -> String?): String =
     typeOf(name.substringAfterLast('.', "").lowercase()) ?: UNKNOWN_TYPE
 

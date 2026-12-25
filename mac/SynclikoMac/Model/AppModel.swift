@@ -3,6 +3,7 @@ import Network
 import Observation
 import OSLog
 import ServiceManagement
+import SynclikoNetwork
 import SynclikoProtocol
 import SynclikoTransport
 import UniformTypeIdentifiers
@@ -15,11 +16,14 @@ enum DebugFlags {
     #if DEBUG
     static var autoPair: Bool { UserDefaults.standard.bool(forKey: "SynclikoAutoPair") }
     static var autoAcceptPairing: Bool { UserDefaults.standard.bool(forKey: "SynclikoAutoAcceptPairing") }
+    /// `autoPair` opens the code for phones with 0.5 and older.
+    static var oldCode: Bool { UserDefaults.standard.bool(forKey: "SynclikoOldCode") }
     /// Sent to the first device that connects.
     static var sendFile: String? { UserDefaults.standard.string(forKey: "SynclikoSendFile") }
     #else
     static let autoPair = false
     static let autoAcceptPairing = false
+    static let oldCode = false
     #endif
 }
 
@@ -67,30 +71,7 @@ struct HistoryItem: Identifiable, Equatable {
     static func == (a: HistoryItem, b: HistoryItem) -> Bool { a.clip.id == b.clip.id && a.date == b.date && a.pinned == b.pinned }
 }
 
-/// A paired device as the UI shows it: online or not, and over which network.
-struct DeviceState: Identifiable {
-    enum Route { case wifi, tailscale }
-    var id: String { device.id }
-    let device: PairedDevice
-    let online: Bool
-    let route: Route?
-    /// Syncing is paused on that device.
-    var paused = false
-
-    var summary: String {
-        guard online else {
-            // Phones close the connection while their screen is off and reconnect when it turns on. One that
-            // hasn't been here for a day has some other reason.
-            if let seen = device.lastSeen, Date().timeIntervalSince(seen) > 24 * 3600 {
-                return String(localized: "Last connected \(seen.formatted(.relative(presentation: .named)))")
-            }
-            return String(localized: "Connects when its screen is on")
-        }
-        if paused { return String(localized: "Syncing is paused on this device") }
-        return route == .tailscale ? String(localized: "Connected · Tailscale") : String(localized: "Connected · Wi-Fi")
-    }
-}
-
+/// The code for phones with Syncliko 0.5 and older. The usual one is `PairingStep.code`.
 struct PairingSession: Equatable {
     let invite: PairingInvite
     let expiresAt: Date
@@ -103,6 +84,9 @@ enum PairingOutcome: Equatable {
     case failed
     /// The server isn't listening, so no phone could connect.
     case unavailable
+    /// No computer was picked in time.
+    case nobodyNearby
+    case problem(PairingFailure)
 }
 
 @MainActor
@@ -118,7 +102,8 @@ final class AppModel {
 
     private(set) var status: ServerStatus = .starting
     private(set) var connectedPeers: [ConnectedPeer] = []
-    private(set) var devices: [PairedDevice] = []
+    /// Connected over version 1 of the protocol: phones with 0.5 and older, and newer ones until they have come over to the network.
+    private(set) var paired: [PairedDevice] = []
     private(set) var history: [HistoryItem] = []
     private(set) var pairing: PairingSession?
     private(set) var pendingPairing: PairingCandidate?
@@ -142,9 +127,12 @@ final class AppModel {
     var isPaused = false {
         didSet {
             guard !isPreview else { return }
-            UserDefaults.standard.set(isPaused, forKey: "paused")
+            settings?.set(isPaused, forKey: "paused")
             watchPasteboardIfNeeded()
             server?.setPaused(isPaused)
+            // What the others copied during the pause may be older than what is on the clipboard by now, which nobody watched. It only goes to Recent.
+            if !isPaused { _ = network.copied() }
+            network.setPaused(isPaused)
         }
     }
 
@@ -152,7 +140,7 @@ final class AppModel {
     var historyLimit: Int {
         didSet {
             guard historyLimit != oldValue else { return }
-            if !isPreview { UserDefaults.standard.set(historyLimit, forKey: "historyLimit") }
+            settings?.set(historyLimit, forKey: "historyLimit")
             let kept = trimmed(history), ids = Set(kept.map(\.id))
             let dropped = history.filter { !ids.contains($0.id) }
             setHistory(kept)
@@ -167,8 +155,7 @@ final class AppModel {
     /// Show copies marked as secret (by password managers) as dots until asked.
     var hidesSecrets: Bool {
         didSet {
-            guard !isPreview else { return }
-            UserDefaults.standard.set(hidesSecrets, forKey: "hidesSecrets")
+            settings?.set(hidesSecrets, forKey: "hidesSecrets")
         }
     }
 
@@ -193,6 +180,8 @@ final class AppModel {
     let quickPaste: QuickPaste
     /// Files sent and received (see FileCenter).
     let files: FileCenter
+    /// The devices that Syncliko 0.6 and newer connects without a Mac in the middle (see NetworkCenter).
+    let network = NetworkCenter()
     /// Quick paste offers whatever was copied here, so while it's on every copy goes to Recent, sent or not. Not if macOS
     /// asks about each reading of the clipboard: then only what a phone gets is worth a question.
     var keepsLocalCopies: Bool { !devices.isEmpty && quickPaste.isOn && historyLimit > 0 && !isPaused && pasteboardAccess == .alwaysAllow }
@@ -202,8 +191,10 @@ final class AppModel {
 
     // MARK: Internals
 
-    private let deviceStore = DeviceStore()
-    private let historyStore = HistoryStore()
+    // Nil in UI previews and tests, which keep nothing.
+    private let settings: UserDefaults?
+    private let deviceStore: DeviceStore?
+    private let historyStore: HistoryStore?
     private var identity: TLSIdentity?
     private var server: SyncServer?
     private let pasteboard: PasteboardBridge
@@ -220,10 +211,19 @@ final class AppModel {
     private var unreadChangeAt: Date?
     /// The same, unless it's too old to deliver. By the clock, because timers stand still while the Mac sleeps.
     private var freshUnreadChange: Date? { unreadChangeAt.flatMap { Date().timeIntervalSince($0) < SynclikoProtocol.latestMaxAge ? $0 : nil } }
+    /// Its place in the network's order of copies. Kept for as long as it's the last copy, because a server may ask for it at any time.
+    private var unreadCopy: NetworkCenter.LocalCopy?
     /// Hash of the current copy if it went to Recent before any phone got it.
     private var keptUnsent: String?
-    /// Connected devices that take clips right now.
-    private var receivers: [ConnectedPeer] { connectedPeers.filter { $0.hello.paused != true } }
+    /// Devices connected over version 1 that take clips right now. Not those that are here over the network, too: nobody gets anything twice.
+    private var receivers: [ConnectedPeer] {
+        let here = Set(network.states.filter(\.online).map(\.id))
+        return connectedPeers.filter { $0.hello.paused != true && Self.networkId($0).map(here.contains) != true }
+    }
+    /// The same for the network.
+    private var networkReceivers: [DeviceState] { network.states.filter(\.isReceiving) }
+    /// Those of the last look, to notice who came since.
+    private var knownReceivers: Set<Device.ID> = []
     /// When a phone was last taken off pause. What was copied here before that isn't for it: it may have copied something
     /// newer meanwhile, which we don't hear about.
     private var resumedAt: [Data: Date] = [:]
@@ -233,6 +233,13 @@ final class AppModel {
     private var receivedIds: [String] = []
     /// When each connected phone connected.
     private var connectedSince: [Data: Date] = [:]
+    /// Phones being let into the network: they aren't shown twice meanwhile.
+    private var admitting: Set<Device.ID> = []
+    /// Fingerprints of phones that the user has just paired with the old code, and when. They may come into the network even if they were removed
+    /// once, but only in the first two minutes: a removal after the pairing counts.
+    private var justPaired: [Data: Date] = [:]
+    /// Fingerprints of phones that the user removed, possibly while they were being let in.
+    private var removedByUser: Set<PairedDevice.ID> = []
     private var pairingTimer: Timer?
     /// Pairing was asked for before the server was up; show the code as soon as it is.
     private var pairWhenListening = false
@@ -249,11 +256,15 @@ final class AppModel {
 
     init() {
         // First of all: it decides whether the id, the key and the devices are this Mac's own.
-        let mac = MacCheck()
+        let mac = MacCheck(), deviceStore = DeviceStore(), historyStore = HistoryStore()
         if mac.isAnotherOne {
             LocalDevice.forgetId()
             deviceStore.save([])
+            NetworkKeychainStore(service: AppEnvironment.networkKeychainService).delete()
+            try? FileManager.default.removeItem(at: AppEnvironment.networkState)
         }
+        settings = .standard
+        (self.deviceStore, self.historyStore) = (deviceStore, historyStore)
         deviceId = LocalDevice.id
         updates = UpdateChecker()
         quickPaste = QuickPaste()
@@ -262,14 +273,15 @@ final class AppModel {
         isPaused = UserDefaults.standard.bool(forKey: "paused")
         historyLimit = UserDefaults.standard.object(forKey: "historyLimit") as? Int ?? 30
         hidesSecrets = UserDefaults.standard.object(forKey: "hidesSecrets") as? Bool ?? true
-        devices = deviceStore.load()
+        paired = deviceStore.load()
         history = historyStore.load()
         start(mac)
-        isFromAnotherMac = MacCheck.startedOver && devices.isEmpty
+        isFromAnotherMac = MacCheck.startedOver && paired.isEmpty
     }
 
     #if DEBUG
-    init(preview devices: [PairedDevice], history: [HistoryItem]) {
+    init(preview devices: [Device], history: [HistoryItem]) {
+        (settings, deviceStore, historyStore) = (nil, nil, nil)
         deviceId = "mac-preview"
         updates = UpdateChecker(enabled: false)
         quickPaste = QuickPaste(enabled: false)
@@ -278,17 +290,59 @@ final class AppModel {
         historyLimit = 30
         hidesSecrets = true
         isPreview = true
-        self.devices = devices
         self.history = history
         status = .listening(port: SynclikoProtocol.defaultPort)
         pasteboardAccess = .alwaysAllow
         loginItemStatus = .enabled
+        setPreview(devices: devices)
     }
 
-    func setPreview(devices: [PairedDevice]? = nil, history: [HistoryItem]? = nil, pairing: PairingSession?? = nil,
+    /// For tests: really connects, but on 127.0.0.1 only and with keys of its own, and keeps at most its devices.
+    init(testing identity: TLSIdentity, _ paired: [PairedDevice], _ configuration: NetworkNode.Configuration, store: DeviceStore? = nil) {
+        (settings, deviceStore, historyStore) = (nil, store, nil)
+        deviceId = "mac-test"
+        updates = UpdateChecker(enabled: false)
+        quickPaste = QuickPaste(enabled: false)
+        files = FileCenter(store: nil)
+        pasteboard = PasteboardBridge(deviceId: deviceId)
+        historyLimit = 30
+        hidesSecrets = true
+        self.paired = paired
+        self.identity = identity
+        let hello = Hello(deviceId: deviceId, deviceName: "Test Mac", platform: .macos, appVersion: "0")
+        var server = SyncServer.Configuration(identity: identity, hello: hello, preferredPort: 0, files: FileHandling(folder: configuration.received, store: LocalFiles.keep))
+        server.bind = configuration.bind
+        connect(server, configuration)
+    }
+
+    /// The same for the command line's end-to-end tests: everything it writes goes into `folder`, the keys, too, so it can be quit and started again.
+    convenience init(testingIn folder: URL) {
+        do {
+            let keyFile = folder.appending(path: "network.key"), saved = try? Data(contentsOf: keyFile), devices = DeviceStore(folder.appending(path: "devices.json"))
+            let key = try saved.flatMap { try NetworkIdentity(exported: $0) } ?? .generate()
+            if saved == nil { try key.exported().write(to: keyFile) }
+            var network = NetworkNode.Configuration(identity: key, store: NetworkFileStore(folder.appending(path: "network.json")), name: "Test Mac",
+                                                    version: LocalDevice.appVersion, received: folder.appending(path: "incoming"))
+            (network.port, network.bind, network.discovers) = (0, "127.0.0.1", false)
+            self.init(testing: try Self.oldIdentity(in: folder), devices.load(), network, store: devices)
+        } catch { fatalError("test: \(error)") }
+    }
+
+    private static func oldIdentity(in folder: URL) throws -> TLSIdentity {
+        let key = folder.appending(path: "identity.key"), certificate = folder.appending(path: "identity.der")
+        if let key = try? Data(contentsOf: key), let certificate = try? Data(contentsOf: certificate) {
+            return TLSIdentity(privateKey: try .init(rawRepresentation: key), certificateDER: certificate)
+        }
+        let identity = try TLSIdentity.generate(commonName: "Test Mac")
+        try identity.privateKey.rawRepresentation.write(to: key)
+        try identity.certificateDER.write(to: certificate)
+        return identity
+    }
+
+    func setPreview(devices: [Device]? = nil, history: [HistoryItem]? = nil, pairing: PairingSession?? = nil,
                     candidate: PairingCandidate?? = nil, outcome: PairingOutcome?? = nil, access: NSPasteboard.AccessBehavior? = nil,
                     removed: [HistoryItem]? = nil, waiting: Bool? = nil, fromAnotherMac: Bool? = nil) {
-        if let devices { self.devices = devices }
+        if let devices { network.setPreview(devices.map { DeviceState(device: $0, online: false, isOff: false) }) }
         if let history { self.history = history }
         if let pairing { self.pairing = pairing }
         if let candidate { pendingPairing = candidate }
@@ -306,16 +360,20 @@ final class AppModel {
     }
     #endif
 
-    /// Paired devices with their live state, connected ones first.
+    /// All devices with their live state, connected ones first.
     var deviceStates: [DeviceState] {
-        devices.map { device in
+        let old = paired.map { device in
             let peer = connectedPeers.first { $0.fingerprint.hexString == device.fingerprintHex }
-            let online = peer != nil || previewOnline.contains(device.fingerprintHex)
-            let route: DeviceState.Route? = online ? (peer?.isTailscale == true ? .tailscale : .wifi) : nil
-            return DeviceState(device: device, online: online, route: route, paused: peer?.hello.paused == true)
+            return DeviceState(device: Device(device), online: peer != nil, route: peer.map { $0.isTailscale ? .tailscale : .wifi }, paused: peer?.hello.paused == true)
         }
-        .sorted { $0.online && !$1.online }
+        // On its way to the network, a phone is known in both.
+        let half = admitting.union(paired.compactMap(\.netKey))
+        var states = old + network.states.filter { !half.contains($0.id) }
+        for index in states.indices where previewOnline.contains(states[index].id) { (states[index].online, states[index].route) = (true, .wifi) }
+        return states.filter(\.online) + states.filter { !$0.online }
     }
+
+    var devices: [Device] { deviceStates.map(\.device) }
 
     /// The state in a word or two, for the menu header: the device rows below it carry the names.
     var headline: String {
@@ -341,7 +399,10 @@ final class AppModel {
         }
     }
 
-    var isConnected: Bool { !connectedPeers.isEmpty || !previewOnline.isEmpty }
+    var isConnected: Bool { deviceStates.contains(where: \.online) }
+
+    /// Why devices can't connect, in words for the user.
+    var connectionProblem: String? { startupError ?? network.failure }
 
     // MARK: Lifecycle
 
@@ -361,14 +422,34 @@ final class AppModel {
         guard let identity else { return }
         let hello = Hello(deviceId: deviceId, deviceName: deviceName, platform: .macos, appVersion: LocalDevice.appVersion, paused: isPaused ? true : nil)
         let savedPort = UInt16(clamping: UserDefaults.standard.integer(forKey: "port"))
-        let server = SyncServer(configuration: .init(
+        connect(.init(
             identity: identity,
             hello: hello,
             preferredPort: savedPort == 0 ? AppEnvironment.defaultPort : savedPort,
             fallbackPort: UInt16(clamping: UserDefaults.standard.integer(forKey: "fallbackPort")),
             bonjourName: AppEnvironment.isUnderTest ? nil : deviceName,
             files: FileHandling(folder: LocalFiles.temporaryFolder, store: LocalFiles.keep)
-        )) { [weak self] event in
+        ), networkConfiguration())
+    }
+
+    /// Nil if its key can't be read. Phones with 0.5 and older connect all the same.
+    private func networkConfiguration() -> NetworkNode.Configuration? {
+        do {
+            let key = try NetworkKeychainStore(service: AppEnvironment.networkKeychainService).loadOrCreate()
+            var configuration = NetworkNode.Configuration(identity: key, store: NetworkFileStore(AppEnvironment.networkState), name: deviceName,
+                                                          version: LocalDevice.appVersion, received: LocalFiles.temporaryFolder)
+            configuration.port = AppEnvironment.networkPort
+            configuration.discovers = !AppEnvironment.isUnderTest
+            return configuration
+        } catch {
+            network.fail(String(localized: "Syncliko couldn’t read its encryption key from the Keychain. Allow access when macOS asks, then restart Syncliko."))
+            log.error("network identity: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    private func connect(_ configuration: SyncServer.Configuration, _ networkConfiguration: NetworkNode.Configuration?) {
+        let server = SyncServer(configuration: configuration) { [weak self] event in
             // Hop to the main thread preserving event order.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(event) } }
         }
@@ -376,30 +457,59 @@ final class AppModel {
         NetworkInterfaces.refreshTailscaleName { [weak server] in server?.refreshEndpoints() }
         server.start(trustedFingerprints: trustedFingerprints) { port in NetworkInterfaces.endpoints(port: port) }
 
-        files.onSend = { [weak server] file, device in Data(hexString: device).map { server?.sendFile(file, to: $0) } }
-        files.onCancel = { [weak server] id, device in Data(hexString: device).map { server?.cancelFile(id, with: $0) } }
+        network.expected = { [weak self] in Set(self?.paired.compactMap(\.netKey) ?? []) }
+        network.onChange = { [weak self] in self?.networkChanged(missing: $0) }
+        network.onClip = { [weak self] in self?.received($0, fromNetwork: $1, apply: $2) }
+        network.onOutcome = { [weak self] in self?.pairingEnded($0) }
+        // Whoever pairs from the terminal compares the digits there.
+        network.onCompare = { [weak self] in if !LocalAPI.shared.isPairing { self?.presentPairingWindow?() } }
+        network.onFile = { [weak self] transfer in
+            guard let self, let device = devices.first(where: { $0.id == transfer.peer.description }) else { return }
+            files.changed(transfer, with: device)
+        }
+        if var networkConfiguration {
+            networkConfiguration.keep = LocalFiles.keep
+            network.start(networkConfiguration, isPaused: isPaused)
+        }
+
+        files.onSend = { [weak self] file, device in
+            if let fingerprint = self?.fingerprint(device) { self?.server?.sendFile(file, to: fingerprint) } else { self?.network.sendFile(file, to: device) }
+        }
+        files.onCancel = { [weak self] id, device in
+            if let fingerprint = self?.fingerprint(device) { self?.server?.cancelFile(id, with: fingerprint) } else { self?.network.cancelFile(id) }
+        }
+        files.onAccept = { [weak self] in self?.network.allowFile($0) }
+        network.onAllowed = { [weak self] in self?.give($0) }
+        network.setAlongside(alongside)
         pasteboard.onChange = { [weak self] in self?.pasteboardChanged() }
         watchPasteboardIfNeeded()
         refreshPasteboardAccess()
 
-        pathMonitor.pathUpdateHandler = { [weak server] _ in
+        pathMonitor.pathUpdateHandler = { [weak self, weak server] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.network.networkChanged() } }
             let server = server
             NetworkInterfaces.refreshTailscaleName { server?.refreshEndpoints() }
             server?.restartIfNeeded()
             server?.refreshEndpoints()
         }
         pathMonitor.start(queue: .global(qos: .utility))
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            // macOS waits until this returns.
+            MainActor.assumeIsolated { self?.network.sleep() }
+        })
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.freshUnreadChange == nil { self.forgetWaitingCopy() }
                 self.server?.restartIfNeeded()
                 self.server?.refreshEndpoints()
+                self.network.wake()
             }
         })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.server?.stop()
+                self?.network.stop()
                 self?.files.stopZipping()
                 HistoryStore.flush()
             }
@@ -416,17 +526,22 @@ final class AppModel {
     /// paused or nothing is paired.
     private func watchPasteboardIfNeeded() {
         guard isPaused || devices.isEmpty else { return pasteboard.start() }
+        guard pasteboard.isWatching else { return }
         pasteboard.stop()
         // What gets copied from here on goes unnoticed. So nothing from before may be sent later: by then it could be
         // the wrong content, or something copied during a pause on purpose.
         forgetWaitingCopy()
         lastLocalClip = nil
         previousClip = nil
+        unreadCopy = nil
+        // For the network: what is on the clipboard from now on is newer than all it knows, whatever it is.
+        _ = network.copied()
     }
 
-    private var trustedFingerprints: Set<Data> {
-        Set(devices.compactMap { Data(hexString: $0.fingerprintHex) })
-    }
+    private var trustedFingerprints: Set<Data> { Set(paired.compactMap { Data(hexString: $0.fingerprintHex) }) }
+
+    /// Nil for a device that isn't connected over version 1.
+    private func fingerprint(_ id: Device.ID) -> Data? { paired.contains { $0.id == id } ? Data(hexString: id) : nil }
 
     func refreshPasteboardAccess() {
         pasteboardAccess = pasteboard.accessBehavior
@@ -435,7 +550,7 @@ final class AppModel {
 
     /// First launch with nothing paired: show the pairing window right away (menu bar apps have no window).
     func showWelcomeIfNeeded() {
-        guard !isPreview, devices.isEmpty, !UserDefaults.standard.bool(forKey: "welcomed") else { return }
+        guard !isPreview, !AppDelegate.isCalledByCommand, devices.isEmpty, !UserDefaults.standard.bool(forKey: "welcomed") else { return }
         UserDefaults.standard.set(true, forKey: "welcomed")
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(600))
@@ -456,7 +571,8 @@ final class AppModel {
         keptUnsent = nil
         guard !isPaused, pasteboardAccess != .alwaysDeny else { return }
         unreadChangeAt = Date()
-        guard receivers.isEmpty else { return readAndSend() }
+        unreadCopy = network.copied()
+        guard receivers.isEmpty, networkReceivers.isEmpty else { return readAndSend() }
         waitForPhone()
         if keepsLocalCopies { keepUnsentCopy() }
     }
@@ -473,7 +589,8 @@ final class AppModel {
 
     /// Keeps the unread copy for as long as it's worth delivering.
     private func waitForPhone() {
-        waitingForPhone = connectedPeers.isEmpty // a paused phone says so in its own row
+        // A paused phone says so in its own row, and servers don't get it anyway.
+        waitingForPhone = !deviceStates.contains { $0.online && $0.device.kind != .server }
         waitingTimer?.invalidate()
         waitingTimer = Timer.scheduledTimer(withTimeInterval: SynclikoProtocol.latestMaxAge, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.forgetWaitingCopy() }
@@ -483,7 +600,7 @@ final class AppModel {
     private func deliverWaitingCopy(to peer: ConnectedPeer) {
         guard let unreadChangeAt, !isPaused, peer.hello.paused != true,
               unreadChangeAt > resumedAt[peer.fingerprint, default: .distantPast] else { return }
-        if freshUnreadChange == nil { forgetWaitingCopy() } else { readAndSend(onlyTo: peer) }
+        if freshUnreadChange == nil { forgetWaitingCopy() } else { readAndSend(to: .phone(peer)) }
     }
 
     private func forgetWaitingCopy() {
@@ -493,8 +610,15 @@ final class AppModel {
         waitingTimer = nil
     }
 
-    private func readAndSend(onlyTo peer: ConnectedPeer? = nil) {
-        let copiedAt = unreadChangeAt ?? Date()
+    private enum Audience {
+        case everyone
+        /// A waiting copy goes to the device that has just come. The network looks after its own latecomers itself, once it has the content.
+        case phone(ConnectedPeer)
+        case network
+    }
+
+    private func readAndSend(to audience: Audience = .everyone) {
+        let copiedAt = unreadChangeAt ?? Date(), copy = unreadCopy ?? network.copied()
         pasteboard.read { [weak self] clip, isCurrent in
             guard let self else { return }
             guard isCurrent else {
@@ -505,63 +629,163 @@ final class AppModel {
             }
             // Read (or unreadable: a folder, say). Either way nothing is waiting any more.
             forgetWaitingCopy()
-            // With a peer given, this is a copy that phone hasn't seen; another phone may have got it a moment ago.
+            unreadCopy = nil
             guard var clip, !isPaused else { return }
-            if peer == nil, echo.shouldSuppress(clip.header.sha256) {
-                // The same content again: a phone that missed it can still get the first copy.
-                if let previousClip, previousClip.clip.header.sha256 == clip.header.sha256 {
-                    (lastLocalClip, lastLocalAt, lastLocalDelivered) = previousClip
+            var phones: [ConnectedPeer] = []
+            switch audience {
+            case .everyone:
+                if echo.shouldSuppress(clip.header.sha256) {
+                    network.takeBack(copy)
+                    // The same content again: a phone that missed it can still get the first copy.
+                    if let previousClip, previousClip.clip.header.sha256 == clip.header.sha256 {
+                        (lastLocalClip, lastLocalAt, lastLocalDelivered) = previousClip
+                    }
+                    return
                 }
-                return
+                phones = receivers
+            // That phone hasn't seen this copy; another one may have got it a moment ago.
+            case .phone(let peer): phones = receivers.filter { $0.fingerprint == peer.fingerprint }
+            case .network: break
             }
             clip.header.createdAt = Int64(copiedAt.timeIntervalSince1970 * 1000)
             echo.note(clip.header.sha256)
             noteCurrent(clip)
-            let targets = peer.map { [$0] } ?? receivers
-            for target in targets { server?.send(clip, to: target.fingerprint) }
-            log.notice("sent \(clip.kind.rawValue, privacy: .public) \(clip.content.count) B to \(targets.count)")
+            for phone in phones { server?.send(clip, to: phone.fingerprint) }
+            let sent = clip, names = phones.map(\.hello.deviceName) + networkReceivers.map(\.device.name)
+            Task { await network.send(sent, as: copy) }
+            log.notice("sent \(clip.kind.rawValue, privacy: .public) \(clip.content.count) B to \(names.count)")
             pulse(.sent)
             // Not if it was in Recent already and the user removed it before the phone came.
             if keptUnsent == clip.header.sha256, !history.contains(where: { $0.clip.header.sha256 == keptUnsent }) { return }
-            remember(clip, .sent, peer: targets.isEmpty ? nil : targets.map(\.hello.deviceName).formatted())
+            remember(clip, .sent, peer: names.isEmpty ? nil : names.formatted())
         }
     }
 
+    /// From a phone with 0.5 or older.
     private func received(_ clip: Clip, from peer: ConnectedPeer) {
-        log.notice("received \(clip.kind.rawValue, privacy: .public) \(clip.content.count) B from \(peer.hello.deviceName, privacy: .public)")
+        let isOlder = isOlderThanOurs(clip, from: peer)
+        guard received(clip, from: peer.hello.deviceName, isOlder: isOlder, except: peer) else { return }
+        // On to the network. What the phone brings along may be a minute old already; later, only the clocks could say so, and those are off.
+        let copy = network.copied(ago: hasJustConnected(peer, with: clip) ? min(max(0, Date().timeIntervalSince(clip.createdAt)), 60) : 0)
+        Task { await network.send(clip, as: copy, except: Self.networkId(peer)) }
+    }
+
+    /// From the network, which has passed it on to its own members already.
+    private func received(_ clip: Clip, fromNetwork name: String, apply: Bool) {
+        _ = received(clip, from: name, isOlder: !apply)
+    }
+
+    /// Returns whether it's on the clipboard now, and with the phones connected over version 1.
+    private func received(_ clip: Clip, from name: String, isOlder: Bool, except sender: ConnectedPeer? = nil) -> Bool {
+        log.notice("received \(clip.kind.rawValue, privacy: .public) \(clip.content.count) B from \(name, privacy: .public)")
         // Our own copy coming back would overwrite whatever was copied here since.
-        guard !isPaused, clip.header.origin != deviceId, !receivedIds.contains(clip.id) else { return }
+        guard !isPaused, clip.header.origin != deviceId, !receivedIds.contains(clip.id) else { return false }
         receivedIds = receivedIds.suffix(31) + [clip.id]
-        if isOlderThanOurs(clip, from: peer) {
+        LocalAPI.shared.tell(clip, from: name, apply: !isOlder)
+        // Two Macs of this network got it from the same phone, and each passed it on. It's here already, and went to the others from here.
+        if !isOlder, lastLocalClip?.header.sha256 == clip.header.sha256, echo.shouldSuppress(clip.header.sha256) {
+            if let sender { lastLocalDelivered.insert(sender.fingerprint) }
+            return false
+        }
+        if isOlder {
             // Both sides copied something while apart. The newer copy wins on both; this one only goes to Recent.
             pulse(.received)
-            remember(clip, .received, peer: peer.hello.deviceName)
-            return
+            remember(clip, .received, peer: name)
+            return false
         }
         echo.note(clip.header.sha256)
         noteCurrent(clip)
         forgetWaitingCopy()
+        unreadCopy = nil
         pasteboard.write(clip)
         // Forward to other connected devices (phone → Mac → tablet).
-        for other in receivers where other.fingerprint != peer.fingerprint {
-            server?.send(clip, to: other.fingerprint)
-        }
+        for other in receivers where other.fingerprint != sender?.fingerprint { server?.send(clip, to: other.fingerprint) }
         pulse(.received)
-        remember(clip, .received, peer: peer.hello.deviceName)
+        remember(clip, .received, peer: name)
+        return true
+    }
+
+    /// A copy that comes from the command line instead of the clipboard: it goes on the clipboard here and to all devices, or with `only` just to
+    /// these. Returns to how many it went.
+    func copy(_ clip: Clip, only: Set<Device.ID> = []) async -> Int {
+        var place: NetworkCenter.LocalCopy?
+        if only.isEmpty {
+            forgetWaitingCopy()
+            unreadCopy = nil
+            echo.note(clip.header.sha256)
+            pasteboard.write(clip)
+            place = network.copied()
+            // As with anything else copied during a pause, nobody gets it later either.
+            if isPaused { (lastLocalClip, previousClip) = (nil, nil) } else { noteCurrent(clip) }
+        }
+        if isPaused { return 0 }
+        let phones = receivers.filter { only.isEmpty || only.contains($0.id) }
+        for phone in phones { server?.send(clip, to: phone.fingerprint) }
+        let members = only.isEmpty ? networkReceivers : network.states.filter { only.contains($0.id) && $0.online && !$0.paused && $0.isOff != true }
+        let names = phones.map(\.hello.deviceName) + members.map(\.device.name)
+        if only.isEmpty || !names.isEmpty {
+            pulse(.sent)
+            remember(clip, .sent, peer: names.isEmpty ? nil : names.formatted())
+        }
+        let count = if let place { await network.send(clip, as: place) } else { await network.send(clip, only: Array(only)) }
+        return phones.count + count
+    }
+
+    /// What is on the clipboard now and which device it's from, for the command line. Nil if it's nothing that Syncliko syncs.
+    func currentCopy() async -> (clip: Clip, from: String)? {
+        // Something may have been copied within the last half second.
+        pasteboard.checkNow()
+        let read = await withCheckedContinuation { continuation in pasteboard.read(evenOurs: true) { clip, _ in continuation.resume(returning: clip) } }
+        // Without access to the clipboard there is still what came from the others.
+        guard var clip = read ?? lastLocalClip else { return nil }
+        let known = history.first { $0.clip.header.sha256 == clip.header.sha256 }
+        if let known { (clip.header.id, clip.header.createdAt) = (known.id, known.clip.header.createdAt) }
+        return (clip, known?.direction == .received ? known?.peerName ?? deviceName : deviceName)
+    }
+
+    /// What a server would get is marked as a secret.
+    var isLastCopySecret: Bool { unreadCopy == nil ? lastLocalClip?.header.sensitive == true : pasteboard.isSecret }
+
+    /// A server may have what was copied last. That may not have been read yet, if nobody else could get it.
+    func give(_ request: NetworkCenter.ClipRequest, minutes: Int = 0) {
+        guard let copy = unreadCopy else { return network.give(request.id, minutes: minutes) }
+        pasteboard.read { [weak self] clip, isCurrent in
+            guard let self else { return }
+            if let clip, isCurrent {
+                forgetWaitingCopy()
+                unreadCopy = nil
+                noteCurrent(clip)
+            }
+            Task { [network] in
+                if let clip, isCurrent { await network.send(clip, as: copy) }
+                network.give(request.id, minutes: minutes)
+            }
+        }
+    }
+
+    /// Puts what a server copied on the clipboard, from where it goes on like any other copy.
+    func take(_ offer: NetworkCenter.Offer) {
+        echo.reset()
+        pasteboard.restore(offer.clip)
+        network.dismissOffer(offer.id)
     }
 
     /// Whether a clip a phone brings along right after reconnecting was copied before the one we got meanwhile, here or
     /// from another device. Only then: the clocks of two devices are good enough to order copies minutes apart, not seconds.
     private func isOlderThanOurs(_ clip: Clip, from peer: ConnectedPeer) -> Bool {
-        // Big clips arrive later than they were offered: allow for a slow link (100 KB/s).
-        let window = 5 + Double(clip.content.count) / 100_000
-        guard let since = connectedSince[peer.fingerprint], Date().timeIntervalSince(since) < window else { return false }
+        guard hasJustConnected(peer, with: clip) else { return false }
         if let change = freshUnreadChange { return clip.createdAt < change }
         guard let ours = lastLocalClip, ours.header.origin != peer.hello.deviceId else { return false }
         // The phone has ours already, so what it sends now was copied after that, whatever its clock says. (A big clip
         // may have been on its way since before.)
         if lastLocalDelivered.contains(peer.fingerprint), clip.content.count <= SynclikoProtocol.chunkSize { return false }
         return clip.createdAt < ours.createdAt
+    }
+
+    private func hasJustConnected(_ peer: ConnectedPeer, with clip: Clip) -> Bool {
+        // Big clips arrive later than they were offered: allow for a slow link (100 KB/s).
+        let window = 5 + Double(clip.content.count) / 100_000
+        return connectedSince[peer.fingerprint].map { Date().timeIntervalSince($0) < window } ?? false
     }
 
     private func noteCurrent(_ clip: Clip) {
@@ -603,7 +827,7 @@ final class AppModel {
     private func setHistory(_ items: [HistoryItem]) {
         history = items
         guard !isPreview else { return }
-        historyStore.save(items) { [weak self] mapped in
+        historyStore?.save(items) { [weak self] mapped in
             guard let self else { return }
             // Same bytes, now backed by the file instead of memory.
             for index in history.indices {
@@ -691,9 +915,9 @@ final class AppModel {
             status = .listening(port: port)
             // Phones know this Mac by its port, so it has to stay the same. A port taken because another program (or a
             // second copy of Syncliko) held the usual one is remembered separately and doesn't replace it.
-            if port != server?.configuration.preferredPort { UserDefaults.standard.set(Int(port), forKey: "fallbackPort") }
+            if port != server?.configuration.preferredPort { settings?.set(Int(port), forKey: "fallbackPort") }
             log.notice("listening on port \(port, privacy: .public)")
-            if pairWhenListening || (DebugFlags.autoPair && pairing == nil) { beginPairing() }
+            if pairWhenListening || (DebugFlags.autoPair && pairing == nil) { DebugFlags.oldCode || pairWhenListening ? beginOldPairing() : beginPairing() }
         case .listenerFailed(let message):
             status = .failed(message)
             log.error("listener: \(message, privacy: .public)")
@@ -703,34 +927,38 @@ final class AppModel {
             connectedPeers.append(peer)
             connectedSince[peer.fingerprint] = Date()
             updateDevice(peer)
+            bringOver(peer)
             // Deliver a copy made while the phone was away, like Universal Clipboard does.
             deliverWaitingCopy(to: peer)
+            LocalAPI.shared.tell(.changed)
             #if DEBUG
-            if let path = unsentTestFile, let device = devices.first(where: { $0.fingerprintHex == peer.fingerprint.hexString }) {
-                unsentTestFile = nil
-                files.send([URL(fileURLWithPath: path)], to: device)
-            }
+            sendTestFile()
             #endif
         case .peerUpdated(let peer):
             guard let index = connectedPeers.firstIndex(where: { $0.fingerprint == peer.fingerprint }) else { break }
             if connectedPeers[index].hello.paused == true, peer.hello.paused != true { resumedAt[peer.fingerprint] = Date() }
             connectedPeers[index] = peer
             updateDevice(peer)
+            bringOver(peer)
+            LocalAPI.shared.tell(.changed)
         case .peerDisconnected(let fingerprint):
             if let peer = connectedPeers.first(where: { $0.fingerprint == fingerprint }) { updateDevice(peer) }
             connectedPeers.removeAll { $0.fingerprint == fingerprint }
             connectedSince[fingerprint] = nil
+            LocalAPI.shared.tell(.changed)
         case .clipDelivered(let id, let fingerprint):
+            if let device = paired.first(where: { $0.fingerprintHex == fingerprint.hexString }) { LocalAPI.shared.tell(.delivered(id: id, to: device.name)) }
             if lastLocalClip?.id == id { lastLocalDelivered.insert(fingerprint) }
             if previousClip?.clip.id == id { previousClip?.delivered.insert(fingerprint) }
         case .clipReceived(let clip, let peer):
             received(clip, from: peer)
         case .file(let transfer, let fingerprint):
-            if let device = devices.first(where: { $0.fingerprintHex == fingerprint.hexString }) { files.changed(transfer, with: device) }
+            if let device = paired.first(where: { $0.fingerprintHex == fingerprint.hexString }) { files.changed(transfer, with: Device(device)) }
         case .requestLatest(let peer):
             // Phones ask after every reconnect. Not while a newer copy is about to be read (see peerConnected), and
             // never a clip the phone made or already got: that would overwrite whatever was copied on it since.
-            if !isPaused, freshUnreadChange == nil, let clip = lastLocalClip, clip.header.origin != peer.hello.deviceId,
+            if receivers.contains(where: { $0.fingerprint == peer.fingerprint }), !isPaused, freshUnreadChange == nil,
+               let clip = lastLocalClip, clip.header.origin != peer.hello.deviceId,
                !lastLocalDelivered.contains(peer.fingerprint),
                lastLocalAt > resumedAt[peer.fingerprint, default: .distantPast],
                Date().timeIntervalSince(lastLocalAt) < SynclikoProtocol.latestMaxAge {
@@ -743,7 +971,6 @@ final class AppModel {
                 resolvePairing(accept: true)
             } else {
                 presentPairingWindow?()
-                NSApp.activate()
             }
         case .pairingFinished(let device, let candidateID, _):
             let wasPending = candidateID != nil && pendingPairing?.id == candidateID
@@ -752,14 +979,13 @@ final class AppModel {
                 isConfirmingPairing = false
             }
             if let device {
-                devices.removeAll { $0.fingerprintHex == device.fingerprintHex || $0.deviceId == device.deviceId }
-                devices.append(device)
-                deviceStore.save(devices)
-                isFromAnotherMac = false
-                MacCheck.startedOver = false
-                trustedDevicesChanged()
-                pairingOutcome = .paired(device.name)
-                closePairingWindowState()
+                paired.removeAll { $0.fingerprintHex == device.fingerprintHex || $0.deviceId == device.deviceId }
+                paired.append(device)
+                deviceStore?.save(paired)
+                Data(hexString: device.fingerprintHex).map { justPaired[$0] = Date() }
+                removedByUser.remove(device.id)
+                devicesChanged()
+                pairingEnded(.paired(device.name))
             } else if wasPending {
                 // The code is single-use, so the one on screen is dead: say what happened and offer a new one.
                 pairingOutcome = .failed
@@ -770,17 +996,149 @@ final class AppModel {
 
     /// Remembers a connected device's current name and that it was here just now.
     private func updateDevice(_ peer: ConnectedPeer) {
-        guard let index = devices.firstIndex(where: { $0.fingerprintHex == peer.fingerprint.hexString }) else { return }
-        devices[index].name = peer.hello.deviceName
-        devices[index].lastSeen = Date()
-        deviceStore.save(devices)
+        guard let index = paired.firstIndex(where: { $0.fingerprintHex == peer.fingerprint.hexString }) else { return }
+        paired[index].name = peer.hello.deviceName
+        paired[index].lastSeen = Date()
+        deviceStore?.save(paired)
     }
+
+    // MARK: From version 1 to the network
+
+    /// The phone's key in the network, if its version has one.
+    private static func networkKey(_ peer: ConnectedPeer) -> Data? { peer.hello.netKey.flatMap { Data(base64URLEncoded: $0) } }
+    private static func networkId(_ peer: ConnectedPeer) -> Device.ID? { networkKey(peer).map { DeviceKey(spki: $0).description } }
+
+    /// A phone paired with an older Syncliko says its key in the network: it's let in there without a new pairing, because this connection proves
+    /// who it is. It then hears how to find this Mac there. Until it has come that way, everything goes on over this connection.
+    private func bringOver(_ peer: ConnectedPeer) {
+        let fingerprint = peer.fingerprint.hexString
+        guard let key = Self.networkKey(peer), let id = Self.networkId(peer), paired.contains(where: { $0.id == fingerprint }) else { return }
+        // Not before it has said its key, which may take it a second hello.
+        let isPairedNow = justPaired.removeValue(forKey: peer.fingerprint).map { Date().timeIntervalSince($0) < 120 } ?? false
+        admitting.insert(id)
+        Task {
+            let answer = await network.admit(key, name: peer.hello.deviceName, os: peer.hello.platform.rawValue, again: isPairedNow)
+            admitting.remove(id)
+            let index = paired.firstIndex { $0.id == fingerprint }
+            switch (answer, index) {
+            case (.success(let info), let index?):
+                paired[index].netKey = id
+                deviceStore?.save(paired)
+                server?.setNetwork(info, for: peer.fingerprint)
+                // It may be here over the network already, because it was added with the new code, too.
+                networkChanged(missing: [])
+            case (.success, nil):
+                // Either the user removed it in the meantime, or it has come over already and this was only another hello.
+                if removedByUser.contains(fingerprint) { _ = await network.remove([id]) }
+            // Somebody removed it from the network, where this Mac may have been away or paired with it separately. Removed is removed, here, too.
+            case (.failure(.wasRemoved), _?): dropRemoved(fingerprint)
+            // It can stay as it is.
+            case (.failure(let why), _): log.error("network: can't let \(peer.hello.deviceName, privacy: .public) in: \(String(describing: why), privacy: .public)")
+            case (nil, _): break
+            }
+        }
+    }
+
+    /// `missing` came over or were on their way, and aren't in the network any more: another device removed them.
+    private func networkChanged(missing: Set<Device.ID>) {
+        for device in paired {
+            guard let id = device.netKey else { continue }
+            if let state = network.states.first(where: { $0.id == id }), state.online { cameOver(device, state.device) } else if missing.contains(id) {
+                // If it was this Mac that left or was removed, nobody has removed the phone.
+                if network.isMember { dropRemoved(device.id) } else {
+                    forget(device.id)
+                    server?.setTrusted(trustedFingerprints)
+                }
+            }
+        }
+        devicesChanged()
+        let receivers = Set(networkReceivers.map(\.id))
+        defer { knownReceivers = receivers }
+        // Deliver a copy made while the device was away.
+        if !receivers.isSubset(of: knownReceivers), !isPaused, freshUnreadChange != nil { readAndSend(to: .network) }
+        #if DEBUG
+        sendTestFile()
+        #endif
+    }
+
+    /// The phone is here over the network for the first time, so its old pairing is over. One that stayed would be a back door for a phone that
+    /// is removed later.
+    private func cameOver(_ old: PairedDevice, _ device: Device) {
+        log.notice("\(device.name, privacy: .public) came over to the network")
+        forget(old.id)
+        Data(hexString: old.id).map { server?.release($0) }
+        files.move(old.id, to: device)
+    }
+
+    private func dropRemoved(_ id: PairedDevice.ID) {
+        guard let device = paired.first(where: { $0.id == id }) else { return }
+        forget(id)
+        server?.setTrusted(trustedFingerprints)
+        network.notice = .init(title: String(localized: "\(device.name) was removed from your devices"),
+                               message: String(localized: "So it doesn’t get anything from this Mac either. If that was a mistake, add it again."))
+        devicesChanged()
+    }
+
+    private func forget(_ id: PairedDevice.ID) {
+        paired.removeAll { $0.id == id }
+        connectedPeers.removeAll { $0.id == id }
+        deviceStore?.save(paired)
+    }
+
+    #if DEBUG
+    private func sendTestFile() {
+        guard let path = unsentTestFile, let device = deviceStates.first(where: \.online)?.device else { return }
+        unsentTestFile = nil
+        files.send([URL(fileURLWithPath: path)], to: device)
+    }
+    #endif
 
     // MARK: Pairing
 
+    /// The digits are on the screen, or were until the user said yes. This goes on without the window, too.
+    var isComparing: Bool {
+        switch network.pairing {
+        case .compare, .confirming: true
+        default: pendingPairing != nil
+        }
+    }
+
+    /// Whether another device is involved already.
+    var isPairingUnderWay: Bool { pendingPairing != nil || network.pairing?.isUnderWay == true }
+
+    /// Shows a code that phones and computers with 0.6 and newer take.
     func beginPairing() {
+        guard !isPairingUnderWay else { return }
+        guard network.failure == nil, server != nil else { return beginOldPairing() }
+        closePairingWindowState()
+        server?.closePairingWindow()
+        pairingOutcome = nil
+        network.showCode()
+    }
+
+    /// Pairing over the network can't work, and why.
+    var pairingProblem: String? { server == nil ? startupError : network.failure }
+
+    func pairNearby() {
+        guard !isPairingUnderWay else { return }
+        endPairing()
+        pairingOutcome = nil
+        network.showNearby()
+    }
+
+    /// With an invite that another device shows, or with a computer nearby.
+    func join(_ whom: NetworkNode.Joining) {
+        server?.closePairingWindow()
+        closePairingWindowState()
+        pairingOutcome = nil
+        network.join(whom)
+    }
+
+    /// Shows the code for phones with 0.5 and older.
+    func beginOldPairing() {
         // A phone is waiting for an answer; a new code would leave its request hanging.
-        guard pendingPairing == nil else { return }
+        guard !isPairingUnderWay else { return }
+        network.endPairing()
         guard let server, let identity, case .listening(let port) = status else {
             pairWhenListening = server != nil
             pairingOutcome = .unavailable
@@ -796,6 +1154,7 @@ final class AppModel {
         pairing = PairingSession(invite: invite, expiresAt: Date().addingTimeInterval(duration))
         #if DEBUG
         log.notice("pairing invite \(invite.url.absoluteString, privacy: .public)")
+        if let folder = AppEnvironment.testFolder { try? Data(invite.url.absoluteString.utf8).write(to: folder.appending(path: "old-code"), options: .atomic) }
         #endif
         pairingTimer?.invalidate()
         pairingTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
@@ -807,6 +1166,18 @@ final class AppModel {
         pairWhenListening = false
         server?.closePairingWindow()
         closePairingWindowState()
+        if network.pairing != nil { LocalAPI.shared.tell(PairingOutcome.declined) }
+        network.endPairing()
+    }
+
+    /// Nil: the code has expired.
+    private func pairingEnded(_ outcome: PairingOutcome?) {
+        pairingOutcome = outcome
+        LocalAPI.shared.tell(outcome)
+        closePairingWindowState()
+        guard case .paired = outcome else { return }
+        isFromAnotherMac = false
+        if settings != nil { MacCheck.startedOver = false }
     }
 
     private func closePairingWindowState() {
@@ -815,7 +1186,26 @@ final class AppModel {
         pairingTimer = nil
     }
 
-    func resolvePairing(accept: Bool) {
+    /// Gives up on a pairing that waits for the other device, and shows a new code.
+    func cancelPairing() {
+        endPairing()
+        beginPairing()
+    }
+
+    /// The user compared the digits.
+    func answerPairing(_ yes: Bool) {
+        guard yes else { return pendingPairing == nil ? network.answer(false) : resolvePairing(accept: false) }
+        let candidate = pendingPairing, step = network.pairing
+        Task {
+            // Whoever is at an unlocked Mac for a minute shouldn't be able to add a device of theirs.
+            guard await UserCheck.isOwner(String(localized: "add a device")) else { return }
+            // Meanwhile another device may have come in place of the one whose digits were compared.
+            guard candidate == pendingPairing, candidate != nil || step == network.pairing else { return }
+            pendingPairing == nil ? network.answer(true) : resolvePairing(accept: true)
+        }
+    }
+
+    private func resolvePairing(accept: Bool) {
         guard let candidate = pendingPairing, !isConfirmingPairing else { return }
         server?.resolvePairing(candidate.id, accept: accept)
         if accept {
@@ -828,18 +1218,93 @@ final class AppModel {
         }
     }
 
-    func remove(_ device: PairedDevice) {
-        devices.removeAll { $0.id == device.id }
-        deviceStore.save(devices)
-        connectedPeers.removeAll { $0.fingerprint.hexString == device.fingerprintHex }
-        trustedDevicesChanged()
+    // MARK: Removing
+
+    /// Removes a device, and `others` that whoever has it may have added. Returns what went wrong.
+    func remove(_ device: Device, _ others: Set<Device.ID> = []) async -> String? {
+        guard await UserCheck.isOwner(String(localized: "remove a device")) else { return nil }
+        return Self.text(await remove(others.union([device.id])))
     }
 
-    private func trustedDevicesChanged() {
+    /// The same once the user has confirmed it, like the functions below.
+    func remove(_ devices: Set<Device.ID>) async -> NetworkNode.Failure? {
+        var ids = devices
+        // Let in a moment ago, a phone may not be among the states yet.
+        var members = ids.intersection(network.states.map(\.id))
+        for old in paired where ids.contains(old.id) || old.netKey.map(ids.contains) == true {
+            // On its way to the network, it's in both, and has to be out of both.
+            if let key = old.netKey {
+                ids.insert(key)
+                members.insert(key)
+            }
+            ids.insert(old.id)
+            removedByUser.insert(old.id)
+            forget(old.id)
+        }
         server?.setTrusted(trustedFingerprints)
-        files.keepOnly(devices)
+        files.drop(ids)
+        devicesChanged()
+        return members.isEmpty ? nil : await network.remove(members)
+    }
+
+    /// "It's mine."
+    func adopt(_ device: Device) async -> String? {
+        guard await UserCheck.isOwner(String(localized: "add a device")) else { return nil }
+        return Self.text(await network.adopt(device.id))
+    }
+
+    /// Shares nothing any more, until devices are added again. The others go on without this Mac.
+    func leave() async -> String? {
+        guard await UserCheck.isOwner(String(localized: "leave your devices")) else { return nil }
+        return Self.text(await leaveNow())
+    }
+
+    func leaveNow() async -> NetworkNode.Failure? {
+        if let problem = await network.leave() { return problem }
+        forgetPhones()
+        return nil
+    }
+
+    /// Begins a new network without anybody in it: the only way out if somebody else controls a device in the old one.
+    func startOver() async -> String? {
+        guard await UserCheck.isOwner(String(localized: "start over")) else { return nil }
+        return Self.text(await startOverNow())
+    }
+
+    func startOverNow() async -> NetworkNode.Failure? {
+        if let problem = await network.startOver() { return problem }
+        forgetPhones()
+        return nil
+    }
+
+    private func forgetPhones() {
+        for device in paired {
+            removedByUser.insert(device.id)
+            forget(device.id)
+        }
+        server?.setTrusted([])
+        devicesChanged()
+    }
+
+    private static func text(_ failure: NetworkNode.Failure?) -> String? {
+        switch failure {
+        case nil, .noSuchDevice: nil
+        case .notAllowed: String(localized: "This Mac may not change the network. Do it on another device.")
+        case .networkFull: String(localized: "The network has had too many changes. Choose Start Over and add your devices again.")
+        case .stillIn: String(localized: "The device is still in the network. Choose Start Over and add your devices again.")
+        case .wasRemoved, .noPort: String(localized: "It didn’t work")
+        }
+    }
+
+    private func devicesChanged() {
+        // A phone on its way to the network is in the list only once, but is known there already.
+        files.keepOnly(devices + network.states.map(\.device))
+        network.setAlongside(alongside)
         watchPasteboardIfNeeded()
     }
+
+    /// Phones that share the clipboard with this Mac and aren't in the network yet.
+    private var alongside: Int { paired.count { $0.netKey == nil } }
 
     var macFingerprintShort: String {
         guard let fp = identity?.fingerprint.hexString else { return "—" }
@@ -865,9 +1330,12 @@ final class AppModel {
     /// Puts the pairing link on the clipboard, for phones that can't scan. Marked as our own and secret, so it
     /// isn't synced or kept by clipboard managers.
     func copyPairingLink() {
-        guard let pairing else { return }
-        pasteboard.write(.text(pairing.invite.url.absoluteString, origin: deviceId, sensitive: true))
+        let link: String? = if case .code(let code) = network.pairing { code.link } else { pairing?.invite.url.absoluteString }
+        if let link { pasteboard.write(.text(link, origin: deviceId, sensitive: true)) }
     }
+
+    /// Only for this Mac: the other devices have no use for it.
+    func copyCommandLineSetup(_ line: String) { pasteboard.write(.text(line, origin: deviceId)) }
 }
 
 /// Suppresses echoes (content we just sent or received coming back through another path, e.g. the

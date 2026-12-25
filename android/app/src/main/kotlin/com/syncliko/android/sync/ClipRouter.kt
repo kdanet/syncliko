@@ -6,7 +6,10 @@ import com.syncliko.protocol.SynclikoProtocol
 /** What became of a copy at one Mac. */
 enum class Fate { SENT, WAITING, PAUSED, HAS_IT }
 
-/** What to do with a clip from a Mac. */
+/** What the node says about a clip from one of its networks. It knows best what is newest there, but nothing of the old Macs. */
+class NetCopy(val net: String, val isNewest: Boolean, /** ms since it was copied, by a clock that everybody can trust. */ val age: Long)
+
+/** What to do with a clip from another device. */
 enum class Incoming {
     /** Known already. */
     IGNORE,
@@ -16,8 +19,8 @@ enum class Incoming {
 }
 
 /**
- * Who gets what. A copy made on this phone goes to every Mac that lacks it; one from a Mac goes to the phone only, never on to
- * the other Macs. Not thread-safe: the controller runs every call on one thread, the same as for [Outbox].
+ * Who gets what. A copy made on this phone goes to every Mac that lacks it, and once to the node, which knows the devices of the
+ * networks. One from another device goes to the phone only, never on to the others. Not thread-safe: the controller runs every call on one thread, the same as for [Outbox].
  */
 class ClipRouter(private val deviceId: String, private val clock: () -> Long) {
     /** What's on the clipboard as far as we know. */
@@ -28,6 +31,8 @@ class ClipRouter(private val deviceId: String, private val clock: () -> Long) {
     private var current: Current? = null
     /** Ids of clips already received. A Mac may offer one again after a reconnect. */
     private val receivedIds = ArrayDeque<String>()
+    /** The content that last came from each network. */
+    private val fromNets = HashMap<String, String>()
 
     /**
      * Sends a copy made on this phone to [macs], or queues it for those that are away.
@@ -66,13 +71,14 @@ class ClipRouter(private val deviceId: String, private val clock: () -> Long) {
         else -> Fate.WAITING
     }
 
-    fun receive(clip: Clip, mac: Outbox): Incoming {
+    /** @param net null if it's from a Mac connected the old way. */
+    fun receive(clip: Clip, mac: Outbox, net: NetCopy? = null): Incoming {
         // Offered again after a reconnect, or our own clip coming back: applying it would undo whatever was copied since.
         if (clip.header.origin == deviceId || clip.id in receivedIds) return Incoming.IGNORE
         receivedIds.addLast(clip.id)
         while (receivedIds.size > 32) receivedIds.removeFirst()
         val hash = clip.header.sha256
-        val hadIt = mac.knows(hash)
+        val hadIt = if (net == null) mac.knows(hash) else fromNets.put(net.net, hash) == hash || (current?.fromMac == null && mac.knows(hash))
         if (current?.let { it.hash == hash && clock() - it.at < (if (hadIt) ECHO_MS else TWIN_MS) } == true) {
             // On the clipboard already. Macs share theirs among themselves (Universal Clipboard), so the same copy arrives
             // from each of them, some of them late. The one that had it and sends it again was asked to by its user.
@@ -80,7 +86,8 @@ class ClipRouter(private val deviceId: String, private val clock: () -> Long) {
             return Incoming.IGNORE
         }
         // Both sides copied something while apart. The newer copy wins on both; the other one only goes to Recent.
-        return if (isOlderThanOurs(clip, mac)) Incoming.RECENT_ONLY else Incoming.TAKE
+        val isOld = if (net == null) isOlderThanOurs(clip, mac) else !net.isNewest || isOlderThanAnOldMacs(clip, net)
+        return if (isOld) Incoming.RECENT_ONLY else Incoming.TAKE
     }
 
     /** [clip] from [mac] is on the clipboard now. */
@@ -100,6 +107,13 @@ class ClipRouter(private val deviceId: String, private val clock: () -> Long) {
         // The Mac had ours before we lost touch, so this was copied after it, whatever the clocks say.
         if (mac.hadBeforeConnecting(ours.id)) return false
         return clip.header.createdAt < ours.header.createdAt
+    }
+
+    /** The node has compared it with copies of our own and of its networks, so only what an old Mac brought is left. */
+    private fun isOlderThanAnOldMacs(clip: Clip, net: NetCopy): Boolean {
+        val ours = current?.takeIf { it.fromMac != null && it.fromMac != NetworkLink.ID } ?: return false
+        // Copied after that one had arrived here, it's newer, whatever the clocks say.
+        return net.age > clock() - ours.at && clip.header.createdAt < ours.clip.header.createdAt
     }
 
     /** The user removed clips with these contents from Recent: what hasn't left yet doesn't leave any more. */

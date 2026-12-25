@@ -1,8 +1,9 @@
 # Syncliko
 
-Universal-Clipboard-style sync between Android and macOS over the local network or Tailscale, plus files of any type
-both ways. One Mac can have several phones, and one phone several Macs.
-Fully native: Swift/SwiftUI on the Mac, Kotlin/Compose on Android. Website: https://kdanet.github.io/syncliko/
+One clipboard for Android and macOS over the local network or Tailscale, plus files of any type. All your phones and Macs
+form one network, without an account or a server: pair a new one with any of yours, and the rest know it.
+Fully native: Swift/SwiftUI on the Mac, with a `syncliko` command for Terminal, and Kotlin/Compose on Android.
+Website: https://kdanet.github.io/syncliko/
 
 ## Install
 
@@ -20,7 +21,9 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 | Path | What |
 |---|---|
-| [`PROTOCOL.md`](PROTOCOL.md) | Wire protocol v1 (TLS 1.3 mutual auth with pinned certs, framing, pairing) |
+| [`mac/Packages/SynclikoCore`](mac/Packages/SynclikoCore) `SynclikoNetwork`, [`android/core/network`](android/core/network) | Wire protocol v2, one network of any number of devices, in Swift and Kotlin |
+| [`protocol/network-vectors.json`](protocol/network-vectors.json) | Test vectors of version 2, for both implementations |
+| [`PROTOCOL.md`](PROTOCOL.md) | Wire protocol v1 (TLS 1.3 mutual auth with pinned certs, framing, pairing), for devices that have 0.5 or older |
 | [`protocol/vectors.json`](protocol/vectors.json) | Shared test vectors. The Swift and Kotlin implementations must both pass them |
 | [`mac/Packages/SynclikoCore`](mac/Packages/SynclikoCore) | Swift package: `SynclikoProtocol` (pure), `SynclikoTransport` (Network.framework), `syncliko-probe` CLI |
 | [`mac/SynclikoMac`](mac/SynclikoMac) | Menu bar app (SwiftUI `MenuBarExtra` + AppKit pasteboard bridge) |
@@ -38,7 +41,7 @@ cd android
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ./gradlew :app:assembleDebug                         # → app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-./gradlew :core:protocol:test :core:transport:test   # JVM tests (vectors, TLS loopback)
+./gradlew :core:protocol:test :core:transport:test :core:network:test   # JVM tests (vectors, TLS loopback)
 ./gradlew :app:testDebugUnitTest :app:lintDebug      # app tests; lint also catches APIs missing on Android 12
 ```
 
@@ -47,8 +50,9 @@ Or open `android/` in Android Studio.
 - **Pairing:** scan the Mac's QR in the app, or with the Samsung camera (the `syncliko://pair` link opens the app).
   For the emulator: `adb shell "am start -a android.intent.action.VIEW -d '<invite url>'"`.
 - **Mac → phone** works in the background through a `connectedDevice` foreground service.
-- **Several Macs:** every switched-on Mac is connected at once, each through its own `MacLink`. A copy on the phone goes to
-  all of them, a copy on a Mac only to the phone: what you copy at work doesn't turn up at home.
+- **Several Macs:** every switched-on Mac is connected at once. Devices in one network share every copy. A phone can be in
+  several networks, for example one at home and one at work: its own copies go to all of them, but nothing passes from one
+  network to another. A Mac that still has 0.5 or older is connected through its own `MacLink`, as before.
 - **Android 17:** the app asks for `ACCESS_LOCAL_NETWORK` before pairing. Without it Android blocks LAN access, and every
   Bonjour discovery opens a system device picker, so discovery runs only when the permission is granted.
 
@@ -62,7 +66,7 @@ reads the clipboard and gives focus back. All of this runs in [`capture/`](andro
 |---|---|---|
 | **Pro** (ADB; "Advanced" in the app) | `ClipboardService` logs "Denying clipboard access to com.syncliko.android" on every copy; the app follows logcat | Once: `adb shell pm grant com.syncliko.android android.permission.READ_LOGS && adb shell appops set com.syncliko.android SYSTEM_ALERT_WINDOW allow` |
 | **Standard** ("Automatic" in the app) | Accessibility: a tap on "Copy", a "Copied" toast, the text-selection menu closing | Accessibility settings → "Syncliko automatic sending". On Samsung, sideloaded apps first need App info → ⋮ → Allow restricted settings |
-| **Manual** | Selection menu "Send to Mac", Share, Quick Settings tile, notification button, opening the app | Nothing |
+| **Manual** | Selection menu "Send to my devices", Share, Quick Settings tile, notification button, opening the app | Nothing |
 
 Both automatic modes can be on at the same time; signals are debounced, and overlapping reads queue instead of being dropped.
 
@@ -214,6 +218,8 @@ cd mac/Packages/SynclikoCore && swift test
 This covers framing, chunking, pairing URLs, the shared vectors, and real mutual TLS on localhost (pairing, pairing again,
 both directions, 20 MB images, files with everything that can go wrong on the way, pausing, idle connections, keeping the
 port, rejection of unknown devices, wrong pins and bad tokens).
+`CommandTests` also runs against the app itself with `SYNCLIKO_TEST_APP=<Debug Syncliko.app>`. Tests that need a separate
+reference program are skipped without it.
 After a protocol change, regenerate the vectors with `SYNCLIKO_WRITE_VECTORS=1 swift test`.
 
 ### `syncliko-probe` — a fake phone
@@ -291,12 +297,12 @@ One-time setup on the release Mac:
   password `syncliko-android-release`. **Back up both**: without this key no future APK can update an installed one.
 - `pipx install dmgbuild` and a signed-in `gh`.
 
-Then bump `versionCode`/`versionName` in `android/app/build.gradle.kts` and `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`
+Then bump `versionCode`/`versionName` in `android/app/build.gradle.kts`, `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`
 in `mac/project.yml`, add a `## x.y.z` section to `CHANGELOG.md`, update the version on the site, commit, and run:
 
 ```bash
 scripts/release.sh            # tests, builds, signs, notarizes → dist/release/ (Syncliko.apk, Syncliko.dmg, SHA256SUMS, notes.md)
-scripts/release.sh --publish  # the same, then tags vX.Y.Z, pushes, creates the GitHub release and deploys the site
+scripts/release.sh --publish  # the same, then tags vX.Y.Z, pushes to main, creates the GitHub release and deploys the site
 ```
 
 The script refuses to publish if the versions disagree, the changelog has no section for the version, the tree isn't

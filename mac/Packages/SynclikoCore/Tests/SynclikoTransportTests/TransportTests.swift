@@ -261,6 +261,56 @@ final class Recorder<E: Sendable>: Sendable {
         session.close()
     }
 
+    // MARK: - Going over to version 2
+
+    /// A phone that says its key hears where the Mac's network is, in the same connection and in every later hello.
+    @Test func tellsOnePhoneAboutTheNetwork() async throws {
+        let other = try TLSIdentity.generate(commonName: "Old Phone")
+        let (server, serverEvents, port) = try await startServer(trusted: [clientIdentity.fingerprint, other.fingerprint])
+        defer { server.stop() }
+        let (new, old) = (Recorder<SyncSession.Event>(), Recorder<SyncSession.Event>())
+        var hello = phoneHello
+        hello.netKey = Data("phone key".utf8).base64URLEncoded
+        let phone = SyncClient(identity: clientIdentity, hello: hello), oldPhone = SyncClient(identity: other, hello: phoneHello)
+        try phone.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint) { new.record($0) }
+        try oldPhone.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint) { old.record($0) }
+        let peer = try await serverEvents.wait { if case .peerConnected(let p) = $0, p.hello.netKey != nil { p } else { nil } }
+        #expect(peer.hello.netKey == hello.netKey && peer.fingerprint == clientIdentity.fingerprint)
+        _ = try await serverEvents.wait { if case .peerConnected(let p) = $0, p.hello.netKey == nil { p } else { nil } }
+
+        server.setNetwork(.init(key: Data("mac key".utf8), port: 47833, net: "NET"), for: clientIdentity.fingerprint)
+        let told = try await new.wait { if case .hello(let h) = $0, h.net != nil { h } else { nil } }
+        #expect(told.net == "NET" && told.netPort == 47833 && told.netKey == Data("mac key".utf8).base64URLEncoded)
+        server.setPaused(true)
+        let paused = try await new.wait { if case .hello(let h) = $0, h.paused == true { h } else { nil } }
+        #expect(paused.net == "NET")
+        let oldPaused = try await old.wait { if case .hello(let h) = $0, h.paused == true { h } else { nil } }
+        #expect(oldPaused.net == nil && oldPaused.netKey == nil, "that is nobody else's business")
+
+        // It has come over: its connection ends without the message that makes a phone ask to pair again.
+        server.release(clientIdentity.fingerprint)
+        _ = try await new.wait { if case .closed = $0 { true } else { nil } }
+        #expect(!new.all.contains { if case .remoteError = $0 { true } else { false } })
+        let later = Recorder<SyncSession.Event>()
+        try phone.connect(host: "127.0.0.1", port: port, serverFingerprint: serverIdentity.fingerprint) { later.record($0) }
+        _ = try await later.wait { if case .closed = $0 { true } else { nil } }
+        #expect(!later.all.contains { if case .hello = $0 { true } else { false } }, "and it can't come back that way")
+        #expect(!old.all.contains { if case .closed = $0 { true } else { false } })
+    }
+
+    /// Versions before 0.6 read a hello with fields they don't know, and the other way round.
+    @Test func newFieldsAreOptional() throws {
+        struct OldHello: Codable { var protocolVersion: Int, deviceId: String, deviceName: String, platform: Platform, appVersion: String, paused: Bool? }
+        var hello = macHello
+        (hello.netKey, hello.netPort, hello.net) = ("KEY", 47833, "NET")
+        let old = try JSONDecoder().decode(OldHello.self, from: JSONEncoder().encode(hello))
+        #expect(old.deviceId == hello.deviceId)
+        #expect(try JSONDecoder().decode(Hello.self, from: JSONEncoder().encode(old)).netKey == nil)
+        #expect(!String(decoding: try JSONEncoder().encode(phoneHello), as: UTF8.self).contains("net"))
+        let device = Data(#"{"fingerprintHex":"aa","deviceId":"a","name":"n","platform":"android","pairedAt":0}"#.utf8)
+        #expect(try JSONDecoder().decode(PairedDevice.self, from: device).netKey == nil)
+    }
+
     @Test func recognisesTailscaleAddresses() {
         for address in ["100.101.1.2:5555", "fd7a:115c:a1e0::1.5555", "[fd7a:115c:a1e0::1]:5555", "::ffff:100.64.0.1.443"] {
             #expect(ConnectedPeer.isTailscale(address), "\(address)")

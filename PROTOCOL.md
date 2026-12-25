@@ -34,7 +34,7 @@ Every message is one frame. All integers are big-endian.
 
 | Type | Name | Direction | Header | Payload |
 |---|---|---|---|---|
-| `0x01` | `hello` | both, first frame | `protocolVersion`, `deviceId`, `deviceName`, `platform` (`macos`\|`android`), `appVersion`, `paused?` (bool), `features?` (list of strings) | — |
+| `0x01` | `hello` | both, first frame | `protocolVersion`, `deviceId`, `deviceName`, `platform` (`macos`\|`android`), `appVersion`, `paused?` (bool), `features?` (list of strings), `netKey?`, `netPort?`, `net?` (since 0.6, see step 6 below) | — |
 | `0x02` | `pairRequest` | client → server | `token`, `deviceId`, `deviceName`, `platform` | — |
 | `0x03` | `pairResult` | server → client | `accepted` (bool), `deviceId`, `deviceName`, `reason?` | — |
 | `0x10` | `clip` | both | see §4 | first chunk of content |
@@ -60,6 +60,7 @@ Every message is one frame. All integers are big-endian.
 3. The server sends `endpoints`. Both sides MAY send `requestLatest`.
 4. Either side MAY send `hello` again when its name or `paused` changes; it doesn't restart the session. `paused: true` means the user paused syncing there: the device takes no clips for now, so the other side doesn't send any and says so instead of reporting them as delivered.
 5. Steady state: `clip`/`clipChunk`/`ack`, `ping` every 45 s. A side that hears nothing for 120 s closes the connection.
+6. Since 0.6 both apps also speak version 2, where all devices form one network, and move a pairing over without asking again. Each side puts `netKey` in its `hello`: the public key it uses there (SubjectPublicKeyInfo, base64url without padding). Since this connection is pinned, the key can be trusted. The Mac then adds that key to its network and sends `hello` again with `netPort`, the port it listens on for version 2, and `net`, the id of the network. The phone connects there and expects to be a member of exactly that network. Only after the first `hello` of version 2 does each side forget the pairing of version 1. A side that doesn't know these fields ignores them, and everything stays as it was.
 
 ## 4. Clips
 

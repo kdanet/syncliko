@@ -66,7 +66,7 @@ private class Wire(private val socket: SSLSocket) {
     }
 
     fun hello(paused: Boolean? = null, features: List<String>? = listOf(Feature.FILES)) =
-        send(Message.HelloMsg(Hello("test", "mac", "Mac", features, paused, Platform.MACOS)))
+        send(Message.HelloMsg(Hello("test", "mac", "Mac", features, paused = paused, platform = Platform.MACOS)))
     fun offer(id: String, size: Long?, name: String = "$id.bin") = send(Message.FileOfferMsg(FileOffer(id, "application/octet-stream", name, size)))
     fun accept(id: String, offset: Long = 0) = send(Message.FileAcceptMsg(FilePosition(id, offset)))
     fun progress(id: String, offset: Long) = send(Message.FileProgressMsg(FilePosition(id, offset)))
@@ -1226,6 +1226,50 @@ class FileTransfersTest {
         until { goodbye.count == 1L }
         client.dropConnection("test")
         until { goodbye.count == 0L }
+    }
+
+    /** The Mac moves on to protocol 2: what it hasn't got goes there. */
+    @Test
+    fun unfinishedFilesAreHandedOver() = runBlocking<Unit> {
+        val sources = listOf(source(content(10)), source(content(5_000_000)), source(content(20)))
+        val client = client()
+        val files = client.queue
+        client.start(mac({
+            hello()
+            accept(expectOffer(sources[0].id).id)
+            take(sources[0].id, ByteArrayOutputStream())
+            done(sources[0].id)
+            accept(expectOffer(sources[1].id).id)
+            take(sources[1].id, ByteArrayOutputStream(), stopAt = CHUNK_SIZE.toLong())
+        }))
+        sources.forEach { files.send(it) }
+        files.await(sources[1].id) { it.bytes == CHUNK_SIZE.toLong() }
+        val handed = CompletableDeferred<List<FileSource>>()
+        files.handOver(handed::complete)
+        assertEquals(sources.drop(1), withTimeout(5_000) { handed.await() })
+        until { files.transfers.value.isEmpty() }
+        delay(200)
+        assertEquals(listOf(true, false, false), sources.map { it.isClosed })
+        assertEquals(1, sources[1].read(4_999_999, ByteArray(10), 0, 10))
+    }
+
+    /** The Mac sends that one again the other way, unless it's told that nobody wants it. */
+    @Test
+    fun aFileFromAMacThatMovesOnIsNotCancelled() = runBlocking<Unit> {
+        val content = content(1_000_000)
+        val client = client()
+        val files = client.queue
+        val isQuiet = CountDownLatch(1)
+        client.start(mac({
+            hello()
+            offer("in", content.size.toLong()); expectAccept("in", 0); give("in", content, to = CHUNK_SIZE)
+            expectSilence(1_000)
+            isQuiet.countDown()
+        }))
+        files.await("in") { it.bytes == CHUNK_SIZE.toLong() }
+        files.handOver { assertEquals(emptyList(), it) }
+        until { files.transfers.value.isEmpty() && sinks.names.isEmpty() }
+        until { isQuiet.count == 0L }
     }
 
     /** What was meant for one Mac doesn't go to another. */

@@ -23,6 +23,15 @@ data class Hello(
     val deviceName: String,
     /** What this device can do beyond the first version of the protocol (see [Feature]). Null from versions before 0.5. */
     val features: List<String>? = null,
+    /**
+     * For moving on to protocol 2 without pairing again (0.6), ignored by older versions. The network this Mac has let the other side
+     * into: its id, as base64url. Only once it has.
+     */
+    val net: String? = null,
+    /** The public key by which this device is known in networks: SubjectPublicKeyInfo as base64url. */
+    val netKey: String? = null,
+    /** Where this Mac takes connections of protocol 2. */
+    val netPort: Int? = null,
     /** The user paused syncing on that device: it takes no clips for now. Null from versions before 0.4. */
     val paused: Boolean? = null,
     val platform: Platform = Platform.OTHER,

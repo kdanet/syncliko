@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Bonjour/NSD discovery; also satisfies the connectedDevice foreground-service type requirement. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <!-- Android 17+: reaching devices on the local network (the Mac over Wi-Fi, Bonjour discovery). -->
+    <!-- Android 17+: reaching devices on the local network (computers over Wi-Fi, Bonjour discovery). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -41,7 +41,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Scanning the Mac's QR code with the Samsung camera opens the app directly. -->
+            <!-- Scanning a computer's QR code with the Samsung camera opens the app directly. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -62,7 +62,7 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Syncliko.Invisible" />
 
-        <!-- Takes what other apps share. Invisible, except to ask for the Mac or while files take long to open. With them it
+        <!-- Takes what other apps share. Invisible, except to ask for the device or while files take long to open. With them it
              has to stay until all are open, also if the user leaves meanwhile: hence no noHistory. -->
         <activity
             android:name=".capture.SendActivity"
@@ -70,14 +70,14 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:label="@string/send_to_mac"
+            android:label="@string/send_to_devices"
             android:theme="@style/Theme.Syncliko.Invisible">
-            <intent-filter android:label="@string/send_to_mac">
+            <intent-filter android:label="@string/send_to_devices">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <intent-filter android:label="@string/send_to_mac">
+            <intent-filter android:label="@string/send_to_devices">
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -111,7 +111,7 @@
             android:name=".capture.ClipboardTileService"
             android:exported="true"
             android:icon="@drawable/ic_tile"
-            android:label="@string/send_to_mac"
+            android:label="@string/send_to_devices"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -131,6 +131,11 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service" />
         </service>
+
+        <!-- The buttons of our own notifications. -->
+        <receiver
+            android:name=".sync.AnswerReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".sync.BootReceiver"

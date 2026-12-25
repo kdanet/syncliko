@@ -1,5 +1,4 @@
 import AppKit
-import SynclikoTransport
 
 /// The ways to pick files for a device: "Send Files…", the service in Finder and a drop on the menu bar icon.
 @MainActor
@@ -35,7 +34,7 @@ final class FileSender: NSObject {
         // Not runModal(): that would hold up the main queue, and with it all syncing, for as long as the panel is open.
         panel.begin { [weak self] response in
             self?.panel = nil // it can't be shown again, even if macOS keeps it
-            if response == .OK { self?.send(panel.urls, to: popup?.selectedItem?.representedObject as? PairedDevice ?? first) }
+            if response == .OK { self?.send(panel.urls, to: popup?.selectedItem?.representedObject as? Device ?? first) }
         }
     }
 
@@ -69,6 +68,12 @@ final class FileSender: NSObject {
         guard let model, !urls.isEmpty else { return }
         let targets = model.fileTargets
         switch targets.count {
+        // Finder has just launched Syncliko, and the network needs a moment to say who is in it.
+        case 0 where !model.network.isKnown:
+            Task {
+                await model.network.waitUntilKnown()
+                send(urls)
+            }
         case 0:
             model.beginPairing()
             WindowPresenter.shared.showPairing()
@@ -101,7 +106,7 @@ final class FileSender: NSObject {
     }
 
     @objc private func pick(_ item: NSMenuItem) {
-        if let device = item.representedObject as? PairedDevice { send(unaddressed, to: device) }
+        if let device = item.representedObject as? Device { send(unaddressed, to: device) }
     }
 
     private static func items(_ targets: [DeviceState]) -> [NSMenuItem] {
@@ -115,7 +120,7 @@ final class FileSender: NSObject {
 
     // MARK: Sending
 
-    private func send(_ urls: [URL], to device: PairedDevice) {
+    private func send(_ urls: [URL], to device: Device) {
         guard let model, model.devices.contains(where: { $0.id == device.id }) else { return }
         let ids = Set(model.files.send(urls, to: device))
         Task {

@@ -29,19 +29,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +56,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.syncliko.android.core.LocalNetwork
 import androidx.compose.ui.Alignment
@@ -62,7 +66,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -76,7 +82,7 @@ import com.syncliko.android.sync.Controller
 import com.syncliko.android.sync.PairingState
 import kotlinx.coroutines.flow.filterNotNull
 
-/** Pairing: the first Mac, one more, or one that has to be paired again (see [Controller.adding]). */
+/** Pairing: the first device, one more, or one that has to be paired again (see [Controller.adding]). */
 @Composable
 fun OnboardingScreen(controller: Controller) {
     val pairing by controller.pairing.collectAsStateWithLifecycle()
@@ -84,6 +90,7 @@ fun OnboardingScreen(controller: Controller) {
     var adding by remember { mutableStateOf(controller.adding.value) }
     LaunchedEffect(controller) { controller.adding.filterNotNull().collect { adding = it } }
     val phoneKeyBroken by controller.phoneKeyBroken.collectAsStateWithLifecycle()
+    val orphans by controller.orphans.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     fun scan() {
@@ -135,9 +142,10 @@ fun OnboardingScreen(controller: Controller) {
         adding == null -> stringResource(R.string.app_name) to stringResource(R.string.onb_tagline)
         replacing != null -> stringResource(R.string.pair_again_title, replacing.label) to null
         phoneKeyBroken -> stringResource(R.string.action_pair_again) to stringResource(R.string.problem_key_body_many)
-        else -> stringResource(R.string.add_mac) to stringResource(R.string.add_mac_body)
+        else -> stringResource(R.string.add_device) to stringResource(R.string.add_device_body)
     }
 
+    val owner = rememberOwnerCheck()
     val window = windowSize()
     // Side-by-side when there is room horizontally (unfolded) or little room vertically (landscape).
     val twoColumns = window.width >= 720.dp || (window.width >= 600.dp && window.height < 520.dp)
@@ -157,11 +165,28 @@ fun OnboardingScreen(controller: Controller) {
                     contentAlignment = Alignment.Center,
                 ) {
                     when (state) {
-                        PairingState.Idle -> Welcome(title, tagline, twoColumns, onScan = { withLocalNetwork(::scan) }, onPaste = ::pasteLink)
+                        PairingState.Idle -> Welcome(title, tagline, twoColumns, onScan = { withLocalNetwork(::scan) }, onPaste = ::pasteLink) {
+                            // Otherwise in Settings, but without a device there's no way to get there.
+                            if (adding == null && orphans.isNotEmpty()) OrphansCard(controller, orphans, Modifier.padding(top = 24.dp))
+                        }
                         PairingState.Connecting -> Progress(stringResource(R.string.pair_connecting), null, onCancel = controller::cancelPairing)
                         is PairingState.AwaitingConfirmation -> Progress(
                             stringResource(R.string.pair_confirm_title),
                             stringResource(R.string.pair_confirm_body, state.macName),
+                            pulse = true,
+                            code = state.code,
+                            onCancel = controller::cancelPairing,
+                        )
+                        is PairingState.Choosing -> Choice(state, onChoose = controller::choose, onCancel = controller::cancelPairing)
+                        is PairingState.Comparing -> Compare(
+                            state,
+                            // Letting somebody in takes more than an unlocked phone.
+                            onYes = { if (state.adds) owner.then(controller::confirmCode) else controller.confirmCode() },
+                            onNo = controller::cancelPairing,
+                        )
+                        is PairingState.Confirming -> Progress(
+                            stringResource(R.string.pair_now_there, state.name),
+                            stringResource(R.string.pair_now_there_body),
                             pulse = true,
                             code = state.code,
                             onCancel = controller::cancelPairing,
@@ -208,7 +233,7 @@ private fun Hero(icon: ImageVector, pulse: Boolean = false, size: Int = 112) {
 }
 
 @Composable
-private fun Welcome(title: String, tagline: String?, twoColumns: Boolean, onScan: () -> Unit, onPaste: () -> Unit) {
+private fun Welcome(title: String, tagline: String?, twoColumns: Boolean, onScan: () -> Unit, onPaste: () -> Unit, more: @Composable () -> Unit) {
     if (twoColumns) {
         Row(
             Modifier.widthIn(max = 960.dp).fillMaxWidth(),
@@ -216,13 +241,17 @@ private fun Welcome(title: String, tagline: String?, twoColumns: Boolean, onScan
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Intro(title, tagline) }
-            Column(Modifier.weight(1f)) { Actions(onScan, onPaste) }
+            Column(Modifier.weight(1f)) {
+                Actions(onScan, onPaste)
+                more()
+            }
         }
     } else {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Intro(title, tagline)
             Spacer(Modifier.height(36.dp))
             Actions(onScan, onPaste)
+            more()
         }
     }
 }
@@ -231,7 +260,7 @@ private fun Welcome(title: String, tagline: String?, twoColumns: Boolean, onScan
 private fun Intro(title: String, tagline: String?) {
     BrandTile()
     Spacer(Modifier.height(28.dp))
-    // A sentence with the name of a Mac needs more room than ours.
+    // A sentence with the name of a device needs more room than ours.
     val style = if (title == stringResource(R.string.app_name)) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium
     Text(title, style = style, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     if (tagline == null) return
@@ -279,7 +308,7 @@ private fun Step(n: Int, text: String) {
 @Composable
 private fun Progress(title: String, subtitle: String?, pulse: Boolean = false, code: String? = null, onCancel: () -> Unit) {
     Column(Modifier.widthIn(max = 440.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Hero(Icons.Rounded.LaptopMac, pulse = pulse)
+        Hero(Icons.Rounded.Computer, pulse = pulse)
         Spacer(Modifier.height(32.dp))
         Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         subtitle?.let {
@@ -288,21 +317,89 @@ private fun Progress(title: String, subtitle: String?, pulse: Boolean = false, c
         }
         if (code != null) {
             Spacer(Modifier.height(20.dp))
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.large) {
-                Text(
-                    code,
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 4.sp,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
-                )
-            }
+            Code(code)
         } else {
             Spacer(Modifier.height(28.dp))
             CircularProgressIndicator()
         }
         Spacer(Modifier.height(16.dp))
         TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
+    }
+}
+
+@Composable
+private fun Code(code: String) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.large) {
+        Text(
+            code,
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 4.sp,
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
+        )
+    }
+}
+
+/** The person compares, not the devices: that's what keeps somebody in the middle out. So the question is about the code first. */
+@Composable
+private fun Compare(state: PairingState.Comparing, onYes: () -> Unit, onNo: () -> Unit) {
+    Column(Modifier.widthIn(max = 440.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(stringResource(R.string.pair_same_code, state.name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(20.dp))
+        Code(state.code)
+        Spacer(Modifier.height(20.dp))
+        val body = when {
+            state.limited && state.adds -> stringResource(R.string.pair_limited)
+            state.limited -> stringResource(R.string.pair_limited_here)
+            else -> pluralStringResource(R.plurals.pair_shared, state.devices, state.devices)
+        }
+        Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        if (state.apart) {
+            Spacer(Modifier.height(8.dp))
+            Text(stringResource(R.string.pair_apart), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        }
+        Spacer(Modifier.height(28.dp))
+        Button(onClick = onYes, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.pair_yes)) }
+        Spacer(Modifier.height(4.dp))
+        TextButton(onClick = onNo) { Text(stringResource(R.string.pair_no)) }
+    }
+}
+
+/** A computer at work mustn't get into the network at home without a question. */
+@Composable
+private fun Choice(state: PairingState.Choosing, onChoose: (net: String?) -> Unit, onCancel: () -> Unit) {
+    var chosen by rememberSaveable { mutableStateOf<String?>(state.circles.first().net) }
+    Column(Modifier.widthIn(max = 440.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(stringResource(if (state.limited) R.string.pair_choice_server else R.string.pair_choice, state.name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(20.dp))
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            val names = state.circles.map { it.names.joinToString(", ") }
+            state.circles.forEachIndexed { index, circle ->
+                // The word "network" would say nothing to most people. With several, their devices tell which one it is.
+                val title = if (names.size == 1) stringResource(R.string.pair_choice_all) else stringResource(R.string.pair_choice_with, names[index])
+                Option(title, names[index].takeIf { names.size == 1 }, chosen == circle.net) { chosen = circle.net }
+            }
+            Option(stringResource(R.string.pair_choice_phone), stringResource(R.string.pair_choice_phone_sub), chosen == null) { chosen = null }
+        }
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = { onChoose(chosen) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.action_continue)) }
+        Spacer(Modifier.height(4.dp))
+        TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
+    }
+}
+
+@Composable
+private fun Option(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).selectable(selected, role = Role.RadioButton, onClick = onClick).heightIn(min = 56.dp).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

@@ -14,14 +14,16 @@ enum LocalFiles {
     // MARK: Receiving
 
     /// Puts a received file into Downloads and says where it is now.
-    static func keep(_ file: URL, _ offer: FileOffer) throws -> URL {
+    static func keep(_ file: URL, _ offer: FileOffer) throws -> URL { try keep(file, offer.name) }
+
+    static func keep(_ file: URL, _ name: String) throws -> URL {
         try markAsDownloaded(file)
         do {
-            return try move(file, to: AppEnvironment.downloads, as: offer.name)
+            return try move(file, to: AppEnvironment.downloads, as: name)
         } catch {
             // The user doesn't let Syncliko into Downloads, or it's on a disk that isn't connected. The file is here all the same, and
             // the list knows where.
-            guard let place = try? move(file, to: PrivateFolder.make(AppEnvironment.folder + "/Received"), as: offer.name) else { throw error }
+            guard let place = try? move(file, to: PrivateFolder.make(AppEnvironment.folder + "/Received"), as: name) else { throw error }
             return place
         }
     }

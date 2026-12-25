@@ -40,7 +40,7 @@ export SYNCLIKO_KEY_ALIAS=syncliko
 SYNCLIKO_KEYSTORE_PASSWORD=$(security find-generic-password -s syncliko-android-release -a release -w) \
   || die "no 'syncliko-android-release' password in the Keychain"
 export SYNCLIKO_KEYSTORE_PASSWORD
-(cd android && ./gradlew -q --no-configuration-cache :core:protocol:test :core:transport:test \
+(cd android && ./gradlew -q --no-configuration-cache :core:protocol:test :core:transport:test :core:network:test \
   :app:testDebugUnitTest :app:lintRelease :app:assembleRelease)
 unset SYNCLIKO_KEYSTORE_PASSWORD
 APK=android/app/build/outputs/apk/release/app-release.apk
@@ -76,7 +76,7 @@ cat "$OUT/SHA256SUMS"
 if (( PUBLISH )); then
   step "Publishing v$VERSION"
   git tag -a "v$VERSION" -m "Syncliko $VERSION"
-  git push origin HEAD "v$VERSION"
+  git push origin HEAD:main "v$VERSION"
   gh release create "v$VERSION" "$OUT/Syncliko.apk" "$OUT/Syncliko.dmg" "$OUT/SHA256SUMS" \
     --title "Syncliko $VERSION" --notes-file "$OUT/notes.md" --verify-tag
   scripts/deploy-site.sh

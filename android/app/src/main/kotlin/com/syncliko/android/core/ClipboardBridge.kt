@@ -21,7 +21,7 @@ import java.io.InputStream
 /** What reading the clipboard, or something shared to Syncliko, came to. */
 sealed interface ClipContent {
     data class Ready(val clip: Clip) : ClipContent
-    /** Syncliko put it there: it came from the Mac or from Recent. */
+    /** Syncliko put it there: it came from another device or from Recent. */
     data object Ours : ClipContent
     data object TooLarge : ClipContent
     /** Something that isn't text or an image, or that couldn't be read. */

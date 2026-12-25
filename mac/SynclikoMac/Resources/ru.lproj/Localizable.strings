@@ -6,15 +6,14 @@
 "Syncliko couldn’t read its encryption key from the Keychain. Allow access when macOS asks, then restart Syncliko." = "Syncliko не смог прочитать ключ шифрования из Связки ключей. Разрешите доступ, когда macOS спросит, и перезапустите Syncliko.";
 
 /* Pairing */
-"Open Syncliko on your Android phone and scan this code. The Samsung camera works too." = "Откройте Syncliko на Android и отсканируйте код. Подойдёт и камера Samsung.";
+"Open Syncliko on your phone and scan this code. It works once; don’t show it to others." = "Откройте Syncliko на телефоне и отсканируйте код. Он действует один раз, никому его не показывайте.";
 "Pairing QR code" = "QR-код для добавления устройства";
 "Code expires in %lld:%@" = "Код действует ещё %lld:%@";
 "Connection details" = "Параметры подключения";
 "Port" = "Порт";
 "Addresses" = "Адреса";
 "This Mac" = "Этот Mac";
-"Pair with “%@”?" = "Добавить «%@»?";
-"Check that your phone shows the same code:" = "Проверьте, что телефон показывает тот же код:";
+"The same code on “%@”?" = "Тот же код на «%@»?";
 "The phone will be able to read and change your Mac’s clipboard." = "Телефон сможет читать и менять буфер обмена этого Mac.";
 "Decline" = "Отклонить";
 "Pair" = "Добавить";
@@ -34,17 +33,17 @@
 "Allow clipboard access" = "Разрешите доступ к буферу";
 "In Privacy & Security → Paste from Other Apps, set Syncliko to “Always Allow”. Otherwise macOS asks on every copy." = "В разделе «Конфиденциальность и безопасность» → «Вставка из других приложений» выберите для Syncliko «Всегда разрешать». Иначе macOS будет спрашивать при каждом копировании.";
 "Open Settings" = "Открыть настройки";
-"Your last copy will reach the phone if it connects within 2 minutes" = "Последняя копия попадёт на телефон, если он подключится в течение 2 минут";
+"Your last copy will get there if a device connects within 2 minutes" = "Последняя копия дойдёт, если устройство подключится в течение 2 минут";
 "Sync" = "Синхронизация";
 "Resume syncing" = "Возобновить синхронизацию";
 "Pause syncing" = "Приостановить синхронизацию";
-"Install Syncliko on the phone" = "Установите Syncliko на телефон";
+"Install Syncliko on the other device" = "Установите Syncliko на другое устройство";
 "Copy on one device, paste on the other" = "Копируйте на одном устройстве, вставляйте на другом";
 "Recent" = "Недавние";
 "Clear" = "Очистить";
 "Quit Syncliko" = "Выйти из Syncliko";
 "%@ wants to pair" = "%@ хочет подключиться";
-"Code on the phone: %@" = "Код на телефоне: %@";
+"Code on %@: %@" = "Код на %@: %@";
 "Copy again" = "Скопировать снова";
 "Copy" = "Скопировать";
 "Delete" = "Удалить";
@@ -72,11 +71,11 @@
 /* 0.3.2 redesign */
 "Sync is paused" = "Синхронизация на паузе";
 "No devices yet" = "Устройств пока нет";
-"Connect your Android phone" = "Подключите телефон на Android";
-"Click Add Device and scan the code" = "Нажмите «Добавить устройство» и отсканируйте код";
+"Connect your phone or another computer" = "Подключите телефон или другой компьютер";
+"Click Add Device and scan the code with the phone" = "Нажмите «Добавить устройство» и отсканируйте код телефоном";
 "Add Device…" = "Добавить устройство…";
 "Add a Device" = "Добавление устройства";
-"Copy something on your Mac or phone and it shows up here." = "Скопируйте что-нибудь на Mac или телефоне, и копия появится здесь.";
+"Copy something on any of your devices and it shows up here." = "Скопируйте что-нибудь на любом из устройств, и копия появится здесь.";
 "Settings…" = "Настройки…";
 "No connection" = "Нет подключения";
 "Connects when its screen is on" = "Подключится, когда включится экран";
@@ -84,11 +83,10 @@
 "Connected · Tailscale" = "Подключён · Tailscale";
 "About" = "О программе";
 "Paired devices" = "Добавленные устройства";
-"No devices yet. Add your Android phone to start syncing." = "Устройств пока нет. Добавьте телефон на Android, чтобы начать синхронизацию.";
+"No devices yet. Add your phone or another computer." = "Устройств пока нет. Добавьте телефон или другой компьютер.";
 "Added %@" = "Добавлен %@";
-"The phone will stop syncing until you add it again." = "Телефон перестанет синхронизироваться, пока вы не добавите его снова.";
 "Version %@ (%@)" = "Версия %@ (%@)";
-"A shared clipboard for your Android phone and your Mac, over Wi-Fi or Tailscale. No account, no cloud." = "Общий буфер обмена для телефона на Android и Mac через Wi-Fi или Tailscale. Без аккаунта и облака.";
+"One clipboard for your devices, over Wi-Fi or Tailscale. No account, no cloud." = "Один буфер обмена для ваших устройств через Wi-Fi или Tailscale. Без аккаунта и облака.";
 
 /* Updates */
 "Syncliko %@ is available" = "Доступна Syncliko %@";
@@ -188,13 +186,13 @@
 "Shows Recent over any app. Pick a clip, then press ⌘V to paste it." = "Открывает «Недавние» поверх любого приложения. Выберите копию и нажмите ⌘V, чтобы её вставить.";
 
 /* What Recent stores */
-"Recent keeps everything you copy on this Mac, even with no phone around, and what your phone sends. It’s stored on this Mac only, passwords included." = "В «Недавних» хранится всё, что вы копируете на этом Mac, даже когда телефона нет рядом, и всё, что присылает телефон, включая пароли. История хранится только на этом Mac.";
-"Recent keeps what this Mac and your phone send each other. It’s stored on this Mac only, passwords included." = "В «Недавних» хранится всё, что этот Mac и телефон отправляют друг другу, включая пароли. История хранится только на этом Mac.";
+"Recent keeps everything you copy on this Mac, even with no other device around, and what your devices send. It’s stored on this Mac only, passwords included." = "В «Недавних» хранится всё, что вы копируете на этом Mac, даже когда других устройств рядом нет, и всё, что присылают ваши устройства. Хранится только на этом Mac, включая пароли.";
+"Recent keeps what this Mac and your other devices send each other. It’s stored on this Mac only, passwords included." = "В «Недавних» хранится всё, что этот Mac и другие ваши устройства отправляют друг другу. Хранится только на этом Mac, включая пароли.";
 
 /* Set up with Migration Assistant */
 "This Mac was set up from another one" = "Этот Mac настроен по данным другого";
-"This Mac was set up from another one. Add your phone again." = "Этот Mac настроен по данным другого. Добавьте телефон заново.";
-"Two Macs can’t share one Syncliko key, so this one got its own. Add your phone again." = "У каждого Mac должен быть свой ключ Syncliko, поэтому этот получил новый. Добавьте телефон заново.";
+"This Mac was set up from another one. Add your devices again." = "Этот Mac настроен по данным другого. Добавьте устройства заново.";
+"Two Macs can’t share one Syncliko key, so this one got its own. Add your devices again." = "У каждого Mac должен быть свой ключ Syncliko, поэтому этот получил новый. Добавьте устройства заново.";
 
 /* Files */
 "Files" = "Файлы";
@@ -234,3 +232,107 @@
 /* Notifications about files */
 "%lld files" = "Файлов: %lld";
 "Received from %@" = "Получено с %@";
+
+/* Adding a device */
+"Phone with Syncliko 0.5 or older" = "Телефон с Syncliko 0.5 или старше";
+"Phone with Syncliko 0.5 or Older" = "Телефон с Syncliko 0.5 или старше";
+"Open Syncliko on the phone and scan this code. After an update there you won’t have to add it again." = "Откройте Syncliko на телефоне и отсканируйте код. Когда вы его обновите, добавлять телефон заново не придётся.";
+"Show the Usual Code" = "Показать обычный код";
+"For a device that can’t scan: paste the link into Syncliko there" = "Если устройство не может отсканировать код: вставьте ссылку там в Syncliko";
+"Computer Nearby…" = "Компьютер рядом…";
+"Computer Nearby" = "Компьютер рядом";
+"On the other computer, open Syncliko → Add Device → Computer Nearby, too. Then pick it here, or this Mac there." = "На другом компьютере тоже откройте Syncliko → «Добавить устройство» → «Компьютер рядом». Затем выберите его здесь или этот Mac там.";
+"Looking in this network. Others see “%@”." = "Идёт поиск в этой сети. Другие видят «%@».";
+"Paste a Link…" = "Вставить ссылку…";
+"Paste a Link" = "Вставьте ссылку";
+"Paste the link that the other device shows. Only use one that you have just made there yourself." = "Вставьте ссылку, которую показывает другое устройство. Подойдёт только та, что вы сами там только что создали.";
+"This isn’t a link from Syncliko 0.6 or newer" = "Это не ссылка из Syncliko 0.6 или новее";
+"Back" = "Назад";
+"Continue" = "Дальше";
+"One moment…" = "Секунду…";
+"Connecting…" = "Подключение…";
+"Now confirm on %@" = "Теперь подтвердите на %@";
+"%lld devices will share the clipboard, passwords included." = "Общий буфер, включая пароли, будет у %lld устройств.";
+"It joins as a server: it gets only what you send to it." = "Подключается как сервер: получает только то, что вы ему отправите.";
+"No computer was picked within 2 minutes" = "За 2 минуты ни один компьютер не выбран";
+"It didn’t work" = "Не получилось";
+"The other device can’t be reached. Both have to be in the same network or in Tailscale." = "Другое устройство недоступно. Оба должны быть в одной сети или в Tailscale.";
+"The code has expired or was used already." = "Код устарел или уже использован.";
+"The other device is pairing with another one." = "Другое устройство сейчас добавляет ещё кого-то.";
+"Declined on the other device." = "Отклонено на другом устройстве.";
+"Both devices already share a clipboard with others. On one of them choose Leave first (on a Mac: Settings → Devices → More), then try again." = "У обоих устройств уже есть общий буфер с другими. Сначала на одном из них выберите «Выйти» (на Mac: Настройки → Устройства → Ещё), затем попробуйте снова.";
+"The check failed: somebody may be interfering. Start again with a new code." = "Проверка не прошла: возможно, кто-то вмешивается. Начните заново с новым кодом.";
+"The connection was lost." = "Связь прервалась.";
+"This device may not add others." = "Это устройство не может добавлять другие.";
+
+/* Devices and their network */
+"Not connected" = "Не подключено";
+"Switched off on this Mac" = "Выключено на этом Mac";
+"Connected · gets only what you send" = "Подключено · получает только то, что вы отправите";
+"Ports" = "Порты";
+"Actions for %@" = "Действия с %@";
+"%@ · added by %@" = "%@ · добавлено с %@";
+"Added by %@" = "Добавлено с %@";
+"Don’t Share from This Mac" = "Не делиться с этого Mac";
+"Share Again" = "Снова делиться";
+"No Longer Used" = "Больше не пользуюсь";
+"Lost or Stolen…" = "Потеряно или украдено…";
+"It keeps what it has already received. If it’s also in another network, for example at work, remove it there, too." = "Уже полученное на нём останется. Если оно есть и в другой сети, например рабочей, удалите его и там.";
+"Which of these are yours?" = "Какие из них ваши?";
+"Whoever has %@ may have added others with it. What you don’t tick is removed, too." = "Тот, у кого %@, мог добавить с него другие. Неотмеченные тоже будут удалены.";
+"Change the passwords you have copied lately." = "Смените пароли, которые недавно копировали.";
+"Still to hear that you removed %@: %@. Until then copies from there may reach it." = "Ещё не знают, что удалено %@: %@. До тех пор копии оттуда могут туда попадать.";
+"Are these yours?" = "Это ваши?";
+"It’s Mine" = "Моё";
+"They were added by a device that has been removed, and get nothing until you say so." = "Их добавили с устройства, которое удалено. Пока вы не подтвердите, они ничего не получают.";
+"Something wrong?" = "Что-то не так?";
+"More" = "Ещё";
+"Leave…" = "Выйти…";
+"Leave" = "Выйти";
+"Leave your devices?" = "Выйти из общего буфера?";
+"This Mac stops sharing the clipboard; the others go on without it. To come back it has to be added again." = "Этот Mac перестанет делиться буфером, остальные продолжат без него. Чтобы вернуться, его нужно добавить заново.";
+"Start Over…" = "Начать заново…";
+"Start Over" = "Начать заново";
+"Start over?" = "Начать заново?";
+"All devices have to be added again. Do this if somebody else controls one of them." = "Все устройства придётся добавить заново. Это нужно, если одним из них распоряжается кто-то другой.";
+"This Mac may not change the network. Do it on another device." = "Этот Mac не может менять состав устройств. Сделайте это на другом.";
+"The network has had too many changes. Choose Start Over and add your devices again." = "Изменений накопилось слишком много. Выберите «Начать заново» и добавьте устройства снова.";
+"The device is still in the network. Choose Start Over and add your devices again." = "Устройство всё ещё в сети. Выберите «Начать заново» и добавьте устройства снова.";
+"Syncliko couldn’t join your devices’ network. Restart Syncliko." = "Syncliko не смог подключиться к вашим устройствам. Перезапустите Syncliko.";
+
+/* Goes on after “Syncliko is trying to” */
+"add a device" = "добавить устройство";
+"remove a device" = "удалить устройство";
+"leave your devices" = "выйти из общего буфера";
+"start over" = "начать заново";
+
+/* News about devices */
+"%@ was added to your devices" = "%@: добавлено к вашим устройствам";
+"By %@. Not yours? Remove it in Settings." = "Добавлено с %@. Не ваше? Удалите его в настройках.";
+"This Mac was removed from your devices" = "Этот Mac удалён из ваших устройств";
+"%@ removed it. To share the clipboard again, add the devices again." = "Его удалили с %@. Чтобы буфер снова стал общим, добавьте устройства заново.";
+"%@ was removed from your devices" = "%@: удалено из ваших устройств";
+"So it doesn’t get anything from this Mac either. If that was a mistake, add it again." = "Поэтому и с этого Mac оно ничего не получает. Если это ошибка, добавьте его снова.";
+"The clocks of this Mac and %@ are %lld min apart" = "Часы этого Mac и %@ расходятся на %lld мин";
+"Set both to the right time, or an older copy may replace a newer one." = "Поставьте на обоих верное время, иначе старая копия может заменить новую.";
+"Two devices use the key of %@" = "Два устройства используют ключ %@";
+"Remove it and add both again." = "Удалите его и добавьте оба заново.";
+
+/* Servers */
+"%@ asks for the clipboard" = "%@ просит буфер обмена";
+"It gets what you copied last." = "Он получит то, что вы скопировали последним.";
+"It gets what you copied last: a password or code." = "Он получит последнюю копию: это пароль или код.";
+"Give Once" = "Дать один раз";
+"For 10 Minutes" = "На 10 минут";
+"Don’t Give" = "Не давать";
+"Copied on %@" = "Скопировано на %@";
+"Dismiss" = "Скрыть";
+"Image" = "Изображение";
+"%@ wants to send this file" = "%@ хочет прислать этот файл";
+"Accept" = "Принять";
+"Waiting for %@" = "Ждёт %@";
+
+/* The command line */
+"Terminal" = "Терминал";
+"To copy, paste and send files in Terminal, add this line to the file .zprofile in your home folder and open a new window. Then type syncliko help." = "Чтобы копировать, вставлять и отправлять файлы в Терминале, добавьте эту строку в файл .zprofile в домашней папке и откройте новое окно. Затем введите syncliko help.";
+"Move Syncliko to the Applications folder first." = "Сначала переместите Syncliko в папку «Программы».";

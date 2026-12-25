@@ -21,10 +21,8 @@ enum Snapshot {
         let dir = URL(fileURLWithPath: directory, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let fold = PairedDevice(fingerprint: Data(repeating: 0xA1, count: 32), deviceId: "android-fold", name: "Galaxy Z Fold 8",
-                                platform: .android, pairedAt: Date(timeIntervalSinceNow: -12 * 86_400))
-        let tablet = PairedDevice(fingerprint: Data(repeating: 0xB2, count: 32), deviceId: "android-tab", name: "Galaxy Tab S11",
-                                  platform: .android, pairedAt: Date(timeIntervalSinceNow: -40 * 86_400))
+        let fold = Device(id: String(repeating: "a1", count: 32), name: "Galaxy Z Fold 8", addedAt: Date(timeIntervalSinceNow: -12 * 86_400))
+        let tablet = Device(id: String(repeating: "b2", count: 32), name: "Galaxy Tab S11", addedAt: Date(timeIntervalSinceNow: -40 * 86_400))
         let history = [
             HistoryItem(clip: .text("https://table.io/r/8KX2-Q4", origin: "android"), direction: .received, peerName: fold.name, date: Date(timeIntervalSinceNow: -25)),
             HistoryItem(clip: .text("Pokrovka St 17, Moscow", origin: "mac"), direction: .sent, peerName: fold.name, date: Date(timeIntervalSinceNow: -6 * 60)),
@@ -45,11 +43,12 @@ enum Snapshot {
         checkQuickPasteRules()
         checkPanel(model)
         checkFiles(model, fold, tablet)
+        checkNetwork()
 
         for dark in [true, false] {
             let suffix = dark ? "dark" : "light"
             model.setPreview(devices: [fold, tablet], history: history, pairing: .some(nil))
-            model.previewOnline = [fold.fingerprintHex]
+            model.previewOnline = [fold.id]
             render(MenuView(), model, "menu-connected-\(suffix)", dark: dark)
             // ⌘1 is the pinned clip, ⌘2 the newest one; a click copies the row under the pointer. Both show the check mark.
             render(MenuView(), model, "menu-shortcut-\(suffix)", dark: dark) { window in
@@ -85,7 +84,7 @@ enum Snapshot {
             model.setPreview(devices: [], history: [])
             render(MenuView(), model, "menu-new-\(suffix)", dark: dark)
             model.setPreview(devices: [fold], history: Array(history.prefix(2)))
-            model.previewOnline = [fold.fingerprintHex]
+            model.previewOnline = [fold.id]
             model.updates.setPreview(.init(version: "0.4.0", page: UpdateChecker.releasesPage, download: nil))
             render(MenuView(), model, "menu-update-\(suffix)", dark: dark)
             model.updates.setPreview(nil, checked: Date(timeIntervalSinceNow: -3 * 3600))
@@ -100,10 +99,10 @@ enum Snapshot {
             render(PairingView(), model, "pairing-failed-\(suffix)", dark: dark)
 
             model.setPreview(devices: [fold, tablet], history: history)
-            model.previewOnline = [fold.fingerprintHex]
+            model.previewOnline = [fold.id]
             let settings = CGSize(width: 500, height: 420)
             render(GeneralSettings(), model, "settings-general-\(suffix)", dark: dark, size: settings)
-            render(GeneralSettings(), model, "settings-general-all-\(suffix)", dark: dark, size: CGSize(width: 500, height: 860))
+            render(GeneralSettings(), model, "settings-general-all-\(suffix)", dark: dark, size: CGSize(width: 500, height: 1000))
             render(RecentSettings(), model, "settings-recent-\(suffix)", dark: dark, size: settings)
             render(DevicesSettings(), model, "settings-devices-\(suffix)", dark: dark, size: settings)
             render(AboutSettings(), model, "settings-about-\(suffix)", dark: dark, size: settings)
@@ -115,7 +114,9 @@ enum Snapshot {
             renderQuickPaste(model, history, suffix, dark: dark)
             renderFiles(model, fold, tablet, history, suffix, dark: dark)
             model.setPreview(pairing: .some(PairingSession(invite: invite, expiresAt: Date(timeIntervalSinceNow: 272))))
-            render(PairingView(), model, "pairing-\(suffix)", dark: dark)
+            render(PairingView(), model, "pairing-old-\(suffix)", dark: dark)
+            model.setPreview(pairing: .some(nil))
+            renderNetwork(model, fold, tablet, history, suffix, dark: dark)
         }
         exit(0)
     }
@@ -318,7 +319,7 @@ enum Snapshot {
     }
 
     /// Copies made while no phone is connected.
-    private static func checkLocalCopies(_ model: AppModel, _ device: PairedDevice) {
+    private static func checkLocalCopies(_ model: AppModel, _ device: Device) {
         let pasteboard = AppEnvironment.pasteboard
         func copy(_ text: String) {
             pasteboard.clearContents()
@@ -510,7 +511,7 @@ enum Snapshot {
         override var canBecomeKey: Bool { true }
     }
 
-    private static func sampleImage(as type: UTType) -> Data {
+    static func sampleImage(as type: UTType) -> Data {
         let data = NSMutableData()
         guard let source = CGImageSourceCreateWithData(sampleImage() as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return Data() }

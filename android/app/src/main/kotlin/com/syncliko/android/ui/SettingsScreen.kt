@@ -79,17 +79,17 @@ import com.syncliko.android.BuildConfig
 import com.syncliko.android.R
 import com.syncliko.android.capture.CaptureEngine
 import com.syncliko.android.sync.Controller
-import com.syncliko.android.sync.MacState
-import com.syncliko.android.sync.MacStatus
-import com.syncliko.android.sync.status
-import com.syncliko.transport.SyncClient
+import com.syncliko.android.sync.DeviceState
+import com.syncliko.android.sync.DeviceStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(controller: Controller, onBack: () -> Unit) {
     val width = rememberWidthClass()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
-    val macs by controller.macs.collectAsStateWithLifecycle()
+    val devices by controller.devices.collectAsStateWithLifecycle()
+    val orphans by controller.orphans.collectAsStateWithLifecycle()
+    val circles = remember(devices) { controller.circles }
     val paused by controller.paused.collectAsStateWithLifecycle()
     val phoneKeyBroken by controller.phoneKeyBroken.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { controller.capture.refresh() }
@@ -120,18 +120,23 @@ fun SettingsScreen(controller: Controller, onBack: () -> Unit) {
                 item { SyncSection(controller) }
                 item { SectionHeader(stringResource(R.string.sec_appearance)) }
                 item { AppearanceSection(controller) }
-                item { SectionHeader(stringResource(R.string.sec_macs)) }
-                items(macs, key = { it.id }) { MacCard(controller, it, several = macs.size > 1, paused, phoneKeyBroken, Modifier.animateItem()) }
+                item { SectionHeader(stringResource(R.string.sec_devices)) }
+                items(devices, key = { it.id }) {
+                    if (it.net == null) MacCard(controller, it, several = devices.size > 1, paused, phoneKeyBroken, Modifier.animateItem())
+                    else NetDeviceCard(controller, it, devices, paused, Modifier.animateItem())
+                }
+                if (orphans.isNotEmpty()) item(key = "orphans") { OrphansCard(controller, orphans, Modifier.animateItem()) }
                 item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         FilledTonalButton(onClick = { controller.startAdding() }) {
                             Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.add_mac))
+                            Text(stringResource(R.string.add_device))
                         }
                         OutlinedButton(onClick = controller::reconnectNow) { Text(stringResource(R.string.conn_reconnect)) }
                     }
                 }
+                if (circles.isNotEmpty()) item(key = "network") { NetworkSection(controller, circles, Modifier.animateItem()) }
                 item { SectionHeader(stringResource(R.string.conn_phone)) }
                 item { PhoneSection(controller) }
                 item { SectionHeader(stringResource(R.string.sec_about)) }
@@ -142,7 +147,7 @@ fun SettingsScreen(controller: Controller, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     // One control: the whole row toggles, and TalkBack reads the title with the state.
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -404,49 +409,32 @@ private fun AppearanceSection(controller: Controller) {
     }
 }
 
+/** A Mac that is still connected the old way. */
 @Composable
-private fun MacCard(controller: Controller, state: MacState, several: Boolean, paused: Boolean, phoneKeyBroken: Boolean, modifier: Modifier) {
+private fun MacCard(controller: Controller, state: DeviceState, several: Boolean, paused: Boolean, phoneKeyBroken: Boolean, modifier: Modifier) {
     var confirm by remember { mutableStateOf(false) }
-    var showAddresses by rememberSaveable { mutableStateOf(false) }
-    val macStatus = if (phoneKeyBroken && state.mac.enabled) MacStatus.NEEDS_PAIRING else state.status
-    val status = when (macStatus) {
-        MacStatus.OFF -> stringResource(R.string.mac_off)
-        MacStatus.CONNECTED -> "${stringResource(R.string.status_connected)} · ${(state.connection as SyncClient.State.Connected).endpoint.host}"
-        MacStatus.PAUSED_THERE -> stringResource(R.string.mac_paused)
-        MacStatus.CONNECTING -> stringResource(R.string.status_connecting)
-        MacStatus.AWAY -> stringResource(R.string.mac_away)
-        MacStatus.NEEDS_PAIRING -> stringResource(R.string.mac_needs_pairing)
-    }.let { if (paused && state.mac.enabled) stringResource(R.string.status_paused) else it }
+    val needsPairing = state.status == DeviceStatus.NEEDS_PAIRING || (phoneKeyBroken && state.enabled)
+    val status = when {
+        paused && state.enabled -> stringResource(R.string.status_paused)
+        needsPairing -> stringResource(R.string.device_needs_pairing)
+        else -> shortStatus(state)
+    }
 
     SectionCard(modifier) {
         // The only Mac needs no switch: pausing does the same. It gets one if it was off when the others were removed.
-        if (several || !state.mac.enabled) {
-            SwitchRow(state.label, status, state.mac.enabled) { controller.setEnabled(state.id, it) }
+        if (several || !state.enabled) {
+            SwitchRow(state.label, status, state.enabled) { controller.setEnabled(state.id, it) }
         } else {
             Column {
                 Text(state.label, style = MaterialTheme.typography.bodyLarge)
                 Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (macStatus == MacStatus.NEEDS_PAIRING) {
+        if (needsPairing) {
             Button(onClick = { controller.startAdding(replacing = state) }) { Text(stringResource(R.string.action_pair_again)) }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).heightIn(min = 48.dp)
-                .expandable(showAddresses) { showAddresses = !showAddresses },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(stringResource(R.string.conn_addresses), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Icon(if (showAddresses) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (showAddresses) {
-            Text(
-                state.mac.target.endpoints.joinToString("\n") { "${it.host}:${it.port}" }.ifEmpty { "—" },
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-            )
-        }
+        Addresses(state)
         TextButton(
             onClick = { confirm = true },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -465,6 +453,22 @@ private fun MacCard(controller: Controller, state: MacState, several: Boolean, p
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
+    }
+}
+
+/** Where it was found. For finding out why it isn't. */
+@Composable
+fun Addresses(state: DeviceState) {
+    var isOpen by rememberSaveable { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).heightIn(min = 48.dp).expandable(isOpen) { isOpen = !isOpen },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.conn_addresses), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Icon(if (isOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (isOpen) {
+        Text(state.addresses.joinToString("\n").ifEmpty { "—" }, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
     }
 }
 

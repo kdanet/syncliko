@@ -223,7 +223,7 @@ struct RecentClips: View {
                     Text(gap.explanation)
                     GapButton(gap: gap)
                 } else {
-                    Text("Copy something on your Mac or phone and it shows up here.")
+                    Text("Copy something on any of your devices and it shows up here.")
                 }
             }
             .foregroundStyle(.secondary)
@@ -241,7 +241,7 @@ struct RecentClips: View {
         } else if model.history.isEmpty {
             EmptyRow(icon: "doc.on.clipboard", text: model.historyLimit == 0
                 ? "Recent is off. Copies still sync; they just aren’t kept here."
-                : "Copy something on your Mac or phone and it shows up here.")
+                : "Copy something on any of your devices and it shows up here.")
             if style == .window { Spacer(minLength: 0) }
         } else if items.isEmpty {
             EmptyRow(icon: "magnifyingglass", text: "Nothing found")

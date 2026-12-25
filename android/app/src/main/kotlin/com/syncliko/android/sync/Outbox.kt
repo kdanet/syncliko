@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 internal const val ECHO_MS = 15_000L
 
 /**
- * What one Mac still has to get from this phone, and what it has. Not thread-safe: the controller runs every call on one
+ * What one Mac still has to get from this phone, and what it has. All devices of the networks have one together: the node knows
+ * them one by one. Not thread-safe: the controller runs every call on one
  * thread. Only [hasCopy], [lastSent] and [isPausedThere] may be asked from anywhere.
  */
 class Outbox(
@@ -22,6 +23,8 @@ class Outbox(
     private val pausedThere: () -> Boolean,
     /** [handledCopyAt] changed: remember it for the next start. */
     private val onHandled: (Long) -> Unit,
+    /** Whoever [transmit] hands a clip to keeps it as long as it's fresh and delivers it by itself: the node does. */
+    private val isKept: Boolean = false,
 ) {
     private inner class Queued(val clip: Clip, val copiedAt: Long) {
         private val since = clock()
@@ -51,7 +54,7 @@ class Outbox(
 
     /** Whether the copy made at [copiedAt] has reached this Mac, or will without any help. */
     fun hasCopy(copiedAt: Long): Boolean =
-        copiedAt != 0L && copiedAt in listOf(handledCopyAt, onItsWay?.copiedAt, waiting?.takeIf { it.isFresh }?.copiedAt)
+        copiedAt != 0L && copiedAt in listOf(handledCopyAt, onItsWay?.takeIf { !isKept || it.isFresh }?.copiedAt, waiting?.takeIf { it.isFresh }?.copiedAt)
 
     /** Whether this Mac has dealt with [hash] last, whenever that was. */
     fun knows(hash: String): Boolean = known?.hash == hash
@@ -89,6 +92,13 @@ class Outbox(
         waiting = null
         _lastSent.value = next.clip.id
         return true
+    }
+
+    /** The Mac is reached by way of [other] from now on, and so is what waits here, unless that has it already. */
+    fun moveTo(other: Outbox) {
+        val next = waiting?.takeIf { it.isFresh && other.waiting == null && !other.knows(it.clip.header.sha256) && !other.hasCopy(it.copiedAt) }
+        waiting = null
+        if (next != null) other.queue(next.clip, next.copiedAt)
     }
 
     /** The connection broke before the Mac confirmed [clip]. It waits again, but isn't tried forever: its age counts on. */

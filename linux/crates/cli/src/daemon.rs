@@ -205,7 +205,11 @@ async fn follow(node: &Node, peer: &mut Peer, events: &mut Receiver<Event>, limi
     loop {
         tokio::select! {
             e = next(events) => match e {
-                Some(e @ Event::Compare { .. }) => peer.say(&event(e)).await?,
+                Some(mut e @ Event::Compare { .. }) => {
+                    // What it will be, not what it asked for: a full device gets everything, passwords included.
+                    if let (Event::Compare { adds: true, limited: joins, .. }, Some(chosen)) = (&mut e, limited) { *joins = chosen }
+                    peer.say(&event(e)).await?
+                }
                 Some(e @ (Event::Paired { .. } | Event::PairingFailed(_))) => return Ok(event(e)),
                 Some(_) => {}
                 None => return Ok(Answer::error("stopped", "stopped")),

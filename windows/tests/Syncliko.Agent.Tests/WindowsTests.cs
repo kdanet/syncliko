@@ -58,6 +58,18 @@ public class WindowsTests
     }
 
     [WindowsFact]
+    public void An_agent_without_a_window_can_be_stopped()
+    {
+        Assert.True(StopSignal.Send()); // nobody there
+        using var ended = new ManualResetEventSlim();
+        IDisposable? agent = null;
+        agent = StopSignal.Listen(() => { agent!.Dispose(); ended.Set(); });
+        Assert.NotNull(agent);
+        Assert.True(StopSignal.Send());
+        Assert.True(ended.IsSet);
+    }
+
+    [WindowsFact]
     public void Folders_and_the_mark_of_the_web()
     {
         var folder = Path.Combine(Home, "private");

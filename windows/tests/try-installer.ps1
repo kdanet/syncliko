@@ -40,8 +40,10 @@ function Run-Quietly($file, $more) {
     return 'still running after two minutes'
 }
 function Install {
+    Get-Process syncliko, SynclikoWindow -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "      runs: $($_.Name) $($_.Id) since $($_.StartTime.ToString('HH:mm:ss.f'))" }
     $code = Run-Quietly $Installer "/LOG=$Pictures\install.log"
     Check ($code -eq 0) "the installer ends well ($code)"
+    Move-Item "$Pictures\install.log" "$Pictures\install-$((Get-ChildItem $Pictures -Filter 'install-*.log').Count + 1).log"
 }
 function Running { @(Get-Process syncliko -ErrorAction SilentlyContinue).Count -gt 0 }
 function Rules { (netsh advfirewall firewall show rule name=all verbose | Select-String -SimpleMatch $syncliko | Measure-Object).Count }
@@ -65,7 +67,7 @@ function Find-Control($name) {
 function Press($name) {
     $null = Wait-For { Find-Control $name } 10
     $it = Find-Control $name
-    Check ($null -ne $it) "there is “$name” to press"
+    Check ($null -ne $it) "there is '$name' to press"
     if ($it) { $it.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 }
 }
 
@@ -87,6 +89,9 @@ function Digits($name) { if ((Get-Content "$Pictures\$name.err" -Raw) -match 'sa
 # A machine of CI still asks its first questions over the whole screen.
 if ($env:CI) {
     Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 3
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}') # the start menu opens after that
+    Start-Sleep 1
 }
 
 Write-Host "On $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version), $env:PROCESSOR_ARCHITECTURE"
@@ -124,6 +129,7 @@ $join = As-Other { Talk 'join' @('join') @($invite, 'y') }
 Check ((Wait-For { $pair.HasExited -and $join.HasExited } 30)) 'pairing comes to an end'
 Get-Content "$Pictures\pair.err", "$Pictures\join.err" | Write-Host
 Check ((Digits 'pair') -and (Digits 'pair') -eq (Digits 'join')) 'both show the same digits'
+Check ((Get-Content "$Pictures\pair.err" -Raw) -match 'passwords included') 'a full device is announced as one'
 Check (Wait-For { (& $syncliko devices) -match 'Notebook.*connected' }) 'they are connected'
 
 # Between the two
@@ -164,6 +170,7 @@ Check (Wait-For { (& $syncliko devices) -match 'Notebook' }) 'an update keeps th
 Start-Other # the installer has closed that one, too
 Check (Wait-For { (& $syncliko devices) -match 'Notebook.*connected' } 60) 'and the devices find each other again'
 As-Other { & $syncliko service stop }
+Check (Wait-For { @(Get-Process syncliko -ErrorAction SilentlyContinue).Count -eq 1 }) 'the one without a window stops when told'
 Check ((Rules) -eq 2) 'an update leaves no second rule in the firewall'
 
 & $syncliko service stop

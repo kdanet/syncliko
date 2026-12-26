@@ -127,18 +127,39 @@ var
   Code: Integer;
 begin
   Exec(ExpandConstant(FileName), ExpandConstant(Parameters), '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Log(Format('%s %s: %d', [FileName, Parameters, Code]));
+end;
+
+{ Nobody can write to a program that runs. }
+function IsFree(FileName: String): Boolean;
+begin
+  Result := True;
+  if not FileExists(FileName) then Exit;
+  try
+    TFileStream.Create(FileName, fmOpenReadWrite or fmShareExclusive).Free;
+  except
+    Result := False;
+  end;
 end;
 
 { First politely, so that the agent can say goodbye to the other devices. }
 procedure CloseSyncliko;
+var
+  I: Integer;
 begin
   Hidden('{sys}\taskkill.exe', '/im SynclikoWindow.exe');
   if FileExists(ExpandConstant('{app}\syncliko.exe')) then
     Hidden('{app}\syncliko.exe', 'service stop');
   Sleep(500);
-  Hidden('{sys}\taskkill.exe', '/f /im SynclikoWindow.exe');
-  Hidden('{sys}\taskkill.exe', '/f /im syncliko.exe');
-  Sleep(500);
+  { Windows may take a while to let go of a program that has ended, and one that somebody else started meanwhile has to go, too. }
+  for I := 1 to 20 do
+  begin
+    Hidden('{sys}\taskkill.exe', '/f /im SynclikoWindow.exe');
+    Hidden('{sys}\taskkill.exe', '/f /im syncliko.exe');
+    Sleep(500);
+    if IsFree(ExpandConstant('{app}\syncliko.exe')) and IsFree(ExpandConstant('{app}\SynclikoWindow.exe')) then Exit;
+    Log('Syncliko is still in use');
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

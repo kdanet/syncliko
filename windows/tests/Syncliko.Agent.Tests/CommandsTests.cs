@@ -154,6 +154,25 @@ public class CommandsTests
         Assert.Equal((1, "syncliko: the service stopped"), (await watch.Code, watch.Said.Trim()));
     }
 
+    /// <summary>What the user agrees to is what happens, whatever the other device asked for.</summary>
+    [Theory]
+    [InlineData("pair", true, true)]
+    [InlineData("pair --full", true, false)]
+    [InlineData("pair --limited", false, true)]
+    public async Task Says_what_the_new_device_gets(string how, bool headless, bool limited)
+    {
+        await using var pc = await Computer.Start("PC");
+        await using var other = await Computer.Start("other", headless);
+        var (a, b) = (pc.Open(how), other.Open("join"));
+        await b.Type(Computer.Local(await a.Until("syncliko://")));
+        Assert.Contains(limited ? "It joins as a server" : "passwords included", await a.Until("Pair?"));
+        await b.Until("Pair?");
+        await a.Type("y");
+        await b.Type("y");
+        Assert.Equal((0, 0), (await a.Code, await b.Code));
+        Assert.Equal(limited, Assert.Single((await pc.Sees(1)).Devices).IsLimited);
+    }
+
     [Fact]
     public async Task Lines_that_make_no_sense()
     {

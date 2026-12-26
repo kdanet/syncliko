@@ -55,6 +55,7 @@ static class Program
         machine = machine with { Discovery = () => bonjour = new Bonjour() };
         await using var service = await Service.Start(machine, new Options(headless, r.Port, r.Name, !r.NoDiscovery)).ConfigureAwait(false);
         var node = service.Node;
+        using var stop = StopSignal.Listen(Quit);
         Console.Error.WriteLine($"Syncliko runs on port {node.Port}. Received files go to {machine.Received}");
 
         Power.Watch(() => node.SleepAsync().Wait(1_500), node.Wake);
@@ -82,7 +83,7 @@ static class Program
         if (what != "stop") WindowsMachine.SetAutostart(what == "install");
         if (what != "install")
         {
-            if (AgentWindow.Stop(WindowsMachine.Suffix)) return 0;
+            if (AgentWindow.Stop(WindowsMachine.Suffix) && StopSignal.Send()) return 0;
             terminal.Say.WriteLine("syncliko: it doesn't stop");
             return 1;
         }

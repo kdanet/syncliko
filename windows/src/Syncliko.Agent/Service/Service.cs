@@ -299,7 +299,8 @@ sealed class Service : IAsyncDisposable
                 {
                     while (events.Reader.TryRead(out var e))
                     {
-                        if (e is Event.Compare) await Say(Describe(e)).ConfigureAwait(false);
+                        // What it will be, not what it asked for: a full device gets everything, passwords included.
+                        if (e is Event.Compare c) await Say(Describe(c.Adds ? c with { IsLimited = limited ?? c.IsLimited } : c)).ConfigureAwait(false);
                         else if (e is Event.Paired or Event.PairingFailed) return Describe(e);
                     }
                     continue;

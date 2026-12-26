@@ -122,6 +122,7 @@ jobs:
           name: Syncliko-${{ matrix.arch }}
           path: installer
       - name: Install, use, update, uninstall
+        timeout-minutes: 7
         shell: pwsh
         run: |
           $version = ([xml](Get-Content windows/Directory.Build.props)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1

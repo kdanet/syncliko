@@ -30,9 +30,17 @@ function Take-Picture($name) {
     $image.Save("$Pictures\$name.png")
     $canvas.Dispose(); $image.Dispose()
 }
+# Not Start-Process -Wait: that would also wait for the agent, which the installer starts and which stays.
+function Run-Quietly($file, $more) {
+    $p = Start-Process $file (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $more) -PassThru
+    $null = $p.Handle # or there is no exit code
+    if ($p.WaitForExit(120000)) { return $p.ExitCode }
+    Take-Picture 'stuck'
+    return 'still running after two minutes'
+}
 function Install {
-    $p = Start-Process $Installer '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$Pictures\install.log" -PassThru -Wait
-    Check ($p.ExitCode -eq 0) "the installer ends well ($($p.ExitCode))"
+    $code = Run-Quietly $Installer "/LOG=$Pictures\install.log"
+    Check ($code -eq 0) "the installer ends well ($code)"
 }
 function Running { @(Get-Process syncliko -ErrorAction SilentlyContinue).Count -gt 0 }
 function Rules { (netsh advfirewall firewall show rule name=all verbose | Select-String -SimpleMatch $syncliko | Measure-Object).Count }
@@ -79,8 +87,8 @@ Check (Wait-For { -not (Running) }) 'the agent stops when told'
 & $syncliko service install
 Check (Wait-For { Running }) 'and starts again'
 
-Start-Process "$program\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
-Check (Wait-For { -not (Test-Path $syncliko) }) 'uninstalling removes the program'
+$null = Run-Quietly "$program\unins000.exe" "/LOG=$Pictures\uninstall.log"
+Check (Wait-For { -not (Test-Path $syncliko) } 60) 'uninstalling removes the program'
 Check (-not (Running)) 'and stops the agent'
 Check (-not (Get-ItemProperty $run).Syncliko) 'nothing starts with Windows any more'
 Check ((Rules) -eq 0) 'the firewall forgets it'

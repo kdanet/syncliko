@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Syncliko
+GenericName=Shared clipboard
+GenericName[ru]=Общий буфер обмена
+Comment=One clipboard for all your devices
+Comment[ru]=Один буфер обмена для всех ваших устройств
+Exec=syncliko-window %F
+MimeType=application/octet-stream;
+Icon=io.github.kdanet.Syncliko
+Categories=Utility;
+Keywords=clipboard;copy;paste;sync;буфер;
+StartupNotify=true

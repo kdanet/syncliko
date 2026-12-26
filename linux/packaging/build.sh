@@ -1,0 +1,17 @@
+#!/bin/sh
+# Builds the packages and the archive for servers into dist/linux/. Runs on Linux, or in the container CI uses.
+#   packaging/build.sh <version>
+set -eu
+cd "$(dirname "$0")"
+export VERSION="${1:?which version?}" ARCH="${ARCH:-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')}"
+export BIN="${CARGO_TARGET_DIR:-$PWD/../target}/release"
+OUT="$PWD/../../dist/linux"; mkdir -p "$OUT"
+(cd .. && cargo build --release -p syncliko -p syncliko-window)
+for f in deb rpm archlinux; do nfpm package -f nfpm.yaml -p "$f" -t "$OUT"; done
+# A static binary for servers, if the target is installed.
+T="$(uname -m)-unknown-linux-musl"
+if rustc --print target-libdir --target "$T" 2>/dev/null | xargs ls >/dev/null 2>&1; then
+  (cd .. && cargo build --release -p syncliko --target "$T")
+  tar -C "${CARGO_TARGET_DIR:-$PWD/../target}/$T/release" -czf "$OUT/syncliko-$VERSION-linux-$ARCH.tar.gz" syncliko
+fi
+ls -l "$OUT"

@@ -1,0 +1,105 @@
+name: Windows
+
+on:
+  push:
+    tags: ["v*"]
+    # Not released yet: the clients live on this branch until they are.
+    branches: [network-clients]
+  pull_request:
+    paths: ["windows/**", "protocol/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      # The window isn't part of a build of the solution, see Syncliko.slnx.
+      - run: dotnet test windows/Syncliko.slnx -c Release
+      - run: dotnet build windows/src/Syncliko.Window -c Release
+
+  installer:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+    env:
+      # A PFX file in base64. Without it everything is built, only unsigned.
+      CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version
+        id: version
+        run: |
+          $version = dotnet msbuild src/Syncliko.Window -getProperty:Version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag $env:GITHUB_REF_NAME doesn't match version $version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Agent (NativeAOT)
+        run: |
+          dotnet publish src/Syncliko.Agent -c Release -r win-${{ matrix.arch }} -p:PublishAot=true -o out/agent
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path out/agent/syncliko.exe)) { throw 'No syncliko.exe' }
+
+      - name: Window (self-contained)
+        run: |
+          dotnet publish src/Syncliko.Window -c Release -r win-${{ matrix.arch }} -o out/window
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Without this file the window would start and find none of its pages.
+          foreach ($f in 'SynclikoWindow.exe', 'SynclikoWindow.pri', 'Microsoft.ui.xaml.dll', 'Assets/Syncliko.ico') { if (-not (Test-Path "out/window/$f")) { throw "No $f" } }
+
+      - name: Certificate
+        if: env.CERTIFICATE != ''
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\certificate.pfx", [Convert]::FromBase64String($env:CERTIFICATE))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          "SIGNTOOL=$($signtool.FullName)" >> $env:GITHUB_ENV
+
+      - name: Sign the programs
+        if: env.CERTIFICATE != ''
+        run: |
+          & $env:SIGNTOOL sign /f "$env:RUNNER_TEMP\certificate.pfx" /p $env:PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 out/agent/syncliko.exe out/window/SynclikoWindow.exe out/window/SynclikoWindow.dll out/window/Syncliko.Window.Core.dll
+          exit $LASTEXITCODE
+
+      - name: Installer
+        run: |
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
+          if (-not $iscc) { throw 'Inno Setup is missing on this runner' }
+          $options = @('/Qp', '/DVersion=${{ steps.version.outputs.version }}', '/DArch=${{ matrix.arch }}', "/DAgent=$PWD\out\agent", "/DWindow=$PWD\out\window", "/O$PWD\out")
+          # $q is a quote and $f the file, both filled in by Inno Setup.
+          if ($env:CERTIFICATE) { $options += '/DSign', ('/Ssyncliko=$q' + $env:SIGNTOOL + '$q sign /f $q' + $env:RUNNER_TEMP + '\certificate.pfx$q /p $q' + $env:PASSWORD + '$q /fd sha256 /tr http://timestamp.digicert.com /td sha256 $f') }
+          & $iscc.FullName @options installer/syncliko.iss
+          exit $LASTEXITCODE
+
+      - name: Remove the certificate
+        if: always()
+        run: Remove-Item "$env:RUNNER_TEMP\certificate.pfx" -ErrorAction SilentlyContinue
+
+      - name: Checksum
+        run: |
+          $file = 'out/Syncliko-${{ matrix.arch }}.exe'
+          "$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())  Syncliko-${{ matrix.arch }}.exe" | Set-Content "$file.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Syncliko-${{ matrix.arch }}
+          path: windows/out/Syncliko-${{ matrix.arch }}.exe*
+          if-no-files-found: error

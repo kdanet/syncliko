@@ -1,0 +1,155 @@
+<Page
+    x:Class="Syncliko.Ui.DevicesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Syncliko.Client"
+    NavigationCacheMode="Required">
+    <Page.KeyboardAccelerators>
+        <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="OnAddKey" />
+    </Page.KeyboardAccelerators>
+    <Page.Resources>
+        <DataTemplate x:Key="DeviceTemplate" x:DataType="c:DeviceRow">
+            <Grid AllowDrop="True" ColumnDefinitions="Auto,*,Auto" DragOver="OnFilesOver" Drop="OnFilesDropped" Style="{StaticResource Card}" Tag="{x:Bind}">
+                <Grid VerticalAlignment="Center">
+                    <FontIcon FontSize="24" Glyph="{x:Bind Glyph, Mode=OneWay}" />
+                    <!-- Only repeats what the text says. -->
+                    <Ellipse Width="9" Height="9" Margin="0,0,-3,-2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="{x:Bind IsConnected, Mode=OneWay}" />
+                </Grid>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind Note, Mode=OneWay}" />
+                </StackPanel>
+                <Button Grid.Column="2" AutomationProperties.HelpText="{x:Bind Note, Mode=OneWay}" AutomationProperties.Name="{x:Bind MoreName, Mode=OneWay}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind c:Texts.More}">
+                    <FontIcon FontSize="16" Glyph="&#xE712;" />
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem Click="{x:Bind SendFiles}" Text="{x:Bind c:Texts.SendFiles}">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE898;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Click="{x:Bind Switch}" Text="{x:Bind SwitchText, Mode=OneWay}" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Click="{x:Bind Remove}" Text="{x:Bind c:Texts.RemoveMenu}">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE74D;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="OrphanTemplate" x:DataType="c:DeviceRow">
+            <Grid ColumnDefinitions="Auto,*,Auto" Style="{StaticResource Card}">
+                <FontIcon VerticalAlignment="Center" FontSize="24" Glyph="{x:Bind Glyph, Mode=OneWay}" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind Note, Mode=OneWay}" />
+                </StackPanel>
+                <Button Grid.Column="2" AutomationProperties.HelpText="{x:Bind Note, Mode=OneWay}" AutomationProperties.Name="{x:Bind MineName, Mode=OneWay}" Click="{x:Bind Adopt}" Content="{x:Bind c:Texts.ItsMine}" />
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="FileTemplate" x:DataType="c:FileRow">
+            <Grid ColumnDefinitions="Auto,*,Auto" Style="{StaticResource Card}">
+                <FontIcon VerticalAlignment="Center" FontSize="20" Glyph="{x:Bind Glyph, Mode=OneWay}" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind Note, Mode=OneWay}" />
+                    <ProgressBar AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" IsIndeterminate="{x:Bind IsEndUnknown, Mode=OneWay}" Visibility="{x:Bind IsMoving, Mode=OneWay}" Value="{x:Bind Percent, Mode=OneWay}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                    <Button AutomationProperties.HelpText="{x:Bind Name, Mode=OneWay}" Click="{x:Bind Accept}" Content="{x:Bind c:Texts.Accept}" Visibility="{x:Bind CanAccept, Mode=OneWay}" />
+                    <Button AutomationProperties.HelpText="{x:Bind Name, Mode=OneWay}" Click="{x:Bind Cancel}" Content="{x:Bind c:Texts.Cancel}" Visibility="{x:Bind CanCancel, Mode=OneWay}" />
+                    <Button AutomationProperties.HelpText="{x:Bind Name, Mode=OneWay}" AutomationProperties.Name="{x:Bind c:Texts.ShowInFolder}" Click="{x:Bind Show}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind c:Texts.ShowInFolder}" Visibility="{x:Bind CanShow, Mode=OneWay}">
+                        <FontIcon FontSize="16" Glyph="&#xE838;" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <ItemsPanelTemplate x:Key="Rows">
+            <StackPanel Spacing="4" />
+        </ItemsPanelTemplate>
+    </Page.Resources>
+
+    <Grid RowDefinitions="Auto,*">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup>
+                <VisualState>
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="520" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="AddText.Visibility" Value="Visible" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
+        <Grid Margin="24,12,24,12" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel VerticalAlignment="Center" Visibility="{x:Bind Main.IsList, Mode=OneWay}">
+                <TextBlock Style="{StaticResource PageTitle}" Text="{x:Bind c:Texts.YourDevices}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Style="{StaticResource Note}" Text="{x:Bind Main.ThisDevice, Mode=OneWay}" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                <Button AutomationProperties.Name="{x:Bind c:Texts.AddDevice}" Click="{x:Bind Add}" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="{x:Bind c:Texts.AddDevice}" Visibility="{x:Bind Main.IsList, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="16" Glyph="&#xE710;" />
+                        <TextBlock x:Name="AddText" Text="{x:Bind c:Texts.AddDevice}" Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+                <ToggleButton Width="36" Height="36" Padding="0" AutomationProperties.Name="{x:Bind c:Texts.Pause}" Click="{x:Bind Main.TogglePause}" IsChecked="{x:Bind Checked(Main.Paused), Mode=OneWay}" ToolTipService.ToolTip="{x:Bind c:Texts.Pause}" Visibility="{x:Bind Main.IsList, Mode=OneWay}">
+                    <FontIcon FontSize="16" Glyph="&#xE769;" />
+                </ToggleButton>
+                <Button AutomationProperties.Name="{x:Bind c:Texts.Settings}" Click="{x:Bind OpenSettings}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind c:Texts.Settings}">
+                    <FontIcon FontSize="16" Glyph="&#xE713;" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" Visibility="{x:Bind Main.IsList, Mode=OneWay}">
+            <StackPanel Margin="24,0,24,24">
+                <InfoBar Margin="0,0,0,12" IsClosable="False" IsOpen="{x:Bind Main.ShowsPaused, Mode=OneWay}" Message="{x:Bind c:Texts.PausedHere}" Severity="Warning">
+                    <InfoBar.ActionButton>
+                        <Button Click="{x:Bind Main.TogglePause}" Content="{x:Bind c:Texts.Resume}" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <ItemsControl IsTabStop="False" ItemTemplate="{StaticResource DeviceTemplate}" ItemsPanel="{StaticResource Rows}" ItemsSource="{x:Bind Main.Devices}" />
+
+                <StackPanel Visibility="{x:Bind Main.HasOrphans, Mode=OneWay}">
+                    <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.OrphansTitle}" />
+                    <TextBlock Margin="0,0,0,8" Style="{StaticResource Note}" Text="{x:Bind c:Texts.OrphansBody}" />
+                    <ItemsControl IsTabStop="False" ItemTemplate="{StaticResource OrphanTemplate}" ItemsPanel="{StaticResource Rows}" ItemsSource="{x:Bind Main.Orphans}" />
+                </StackPanel>
+
+                <StackPanel Visibility="{x:Bind Main.HasFiles, Mode=OneWay}">
+                    <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.Files}" />
+                    <ItemsControl Margin="0,4,0,0" IsTabStop="False" ItemTemplate="{StaticResource FileTemplate}" ItemsPanel="{StaticResource Rows}" ItemsSource="{x:Bind Main.Files}" />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <ScrollViewer Grid.Row="1" Visibility="{x:Bind Main.IsEmpty, Mode=OneWay}">
+            <StackPanel MaxWidth="400" Margin="24" VerticalAlignment="Center" Spacing="12">
+                <Image Width="96" Height="96" AutomationProperties.AccessibilityView="Raw" Source="ms-appx:///Assets/Syncliko.png" />
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource PageTitle}" Text="{x:Bind c:Texts.EmptyTitle}" TextAlignment="Center" />
+                <TextBlock HorizontalAlignment="Center" Text="{x:Bind c:Texts.EmptyBody}" TextAlignment="Center" TextWrapping="Wrap" />
+                <Button Margin="0,12,0,0" HorizontalAlignment="Center" Click="{x:Bind Add}" Content="{x:Bind c:Texts.AddDevice}" Style="{StaticResource AccentButtonStyle}" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" Visibility="{x:Bind Main.IsStarting, Mode=OneWay}">
+            <ProgressRing IsActive="{x:Bind Main.IsStarting, Mode=OneWay}" />
+            <TextBlock Text="{x:Bind c:Texts.Starting}" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" Visibility="{x:Bind Main.IsStopped, Mode=OneWay}">
+            <StackPanel MaxWidth="400" Margin="24" VerticalAlignment="Center" Spacing="12">
+                <FontIcon HorizontalAlignment="Center" FontSize="40" Glyph="&#xE783;" />
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource PageTitle}" Text="{x:Bind c:Texts.NotRunning}" TextAlignment="Center" />
+                <TextBlock HorizontalAlignment="Center" Text="{x:Bind Main.Stopped, Mode=OneWay}" TextAlignment="Center" TextWrapping="Wrap" />
+                <Button Margin="0,12,0,0" HorizontalAlignment="Center" Click="{x:Bind Main.TryAgain}" Content="{x:Bind c:Texts.TryAgain}" Style="{StaticResource AccentButtonStyle}" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

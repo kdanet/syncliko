@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Syncliko.Network/Syncliko.Network.csproj" />
+    <Project Path="src/Syncliko.Agent/Syncliko.Agent.csproj" />
+    <Project Path="src/Syncliko.Window.Core/Syncliko.Window.Core.csproj" />
+    <!-- XAML compiles on Windows only, so it is built by its own name. On Linux: tools/xaml-on-linux/check.sh. -->
+    <Project Path="src/Syncliko.Window/Syncliko.Window.csproj">
+      <Build Project="false" />
+    </Project>
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Syncliko.Network.Tests/Syncliko.Network.Tests.csproj" />
+    <Project Path="tests/Syncliko.Agent.Tests/Syncliko.Agent.Tests.csproj" />
+    <Project Path="tests/Syncliko.Window.Tests/Syncliko.Window.Tests.csproj" />
+  </Folder>
+</Solution>

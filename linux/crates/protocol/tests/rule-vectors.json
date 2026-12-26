@@ -1,0 +1,1371 @@
+[
+ {
+  "name": "S1 paired once with the phone, trusted by the Mac",
+  "network": "000001",
+  "statements": [
+   {
+    "id": "000001",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000002",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000001",
+    "after": []
+   },
+   {
+    "id": "000003",
+    "kind": "add",
+    "by": "phone",
+    "key": "pc",
+    "role": "full",
+    "via": "000002",
+    "after": []
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "full",
+   "phone": "full"
+  }
+ },
+ {
+  "name": "S2 the Mac was asleep and hears it from the new PC itself",
+  "network": "000004",
+  "statements": [
+   {
+    "id": "000004",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000005",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000004",
+    "after": []
+   },
+   {
+    "id": "000006",
+    "kind": "add",
+    "by": "phone",
+    "key": "pc",
+    "role": "full",
+    "via": "000005",
+    "after": []
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "full",
+   "phone": "full"
+  }
+ },
+ {
+  "name": "S3 the phone that introduced the PC is removed, the PC stays",
+  "network": "000007",
+  "statements": [
+   {
+    "id": "000007",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000008",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000007",
+    "after": []
+   },
+   {
+    "id": "000009",
+    "kind": "add",
+    "by": "phone",
+    "key": "pc",
+    "role": "full",
+    "via": "000008",
+    "after": []
+   },
+   {
+    "id": "000010",
+    "kind": "remove",
+    "by": "pc",
+    "via": "000009",
+    "targets": [
+     "phone"
+    ],
+    "keep": [
+     "000009"
+    ]
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "full"
+  }
+ },
+ {
+  "name": "S4b a laptop added by the removed phone gets nowhere",
+  "network": "000007",
+  "statements": [
+   {
+    "id": "000007",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000008",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000007",
+    "after": []
+   },
+   {
+    "id": "000009",
+    "kind": "add",
+    "by": "phone",
+    "key": "pc",
+    "role": "full",
+    "via": "000008",
+    "after": []
+   },
+   {
+    "id": "000010",
+    "kind": "remove",
+    "by": "pc",
+    "via": "000009",
+    "targets": [
+     "phone"
+    ],
+    "keep": [
+     "000009"
+    ]
+   },
+   {
+    "id": "000011",
+    "kind": "add",
+    "by": "phone",
+    "key": "x",
+    "role": "full",
+    "via": "000008",
+    "after": []
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "full"
+  }
+ },
+ {
+  "name": "S4a a laptop added before the removal, not recognised by the person",
+  "network": "000012",
+  "statements": [
+   {
+    "id": "000012",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000013",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000012",
+    "after": []
+   },
+   {
+    "id": "000014",
+    "kind": "add",
+    "by": "phone",
+    "key": "pc",
+    "role": "full",
+    "via": "000013",
+    "after": []
+   },
+   {
+    "id": "000015",
+    "kind": "add",
+    "by": "phone",
+    "key": "x",
+    "role": "full",
+    "via": "000013",
+    "after": []
+   },
+   {
+    "id": "000016",
+    "kind": "remove",
+    "by": "pc",
+    "via": "000014",
+    "targets": [
+     "phone",
+     "x"
+    ],
+    "keep": [
+     "000014"
+    ]
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "full"
+  }
+ },
+ {
+  "name": "S4c a second laptop hidden behind the thief's own removal of the first",
+  "network": "000017",
+  "statements": [
+   {
+    "id": "000017",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000018",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000017",
+    "after": []
+   },
+   {
+    "id": "000019",
+    "kind": "add",
+    "by": "phone",
+    "key": "x",
+    "role": "full",
+    "via": "000018",
+    "after": []
+   },
+   {
+    "id": "000020",
+    "kind": "add",
+    "by": "x",
+    "key": "y",
+    "role": "full",
+    "via": "000019",
+    "after": []
+   },
+   {
+    "id": "000021",
+    "kind": "remove",
+    "by": "phone",
+    "via": "000018",
+    "targets": [
+     "x"
+    ],
+    "keep": [
+     "000020"
+    ]
+   },
+   {
+    "id": "000022",
+    "kind": "remove",
+    "by": "mac",
+    "via": "000017",
+    "targets": [
+     "phone"
+    ],
+    "keep": []
+   }
+  ],
+  "members": {
+   "mac": "full"
+  }
+ },
+ {
+  "name": "S4e the same, while the hidden one also vouches for an honest PC",
+  "network": "000023",
+  "statements": [
+   {
+    "id": "000023",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000024",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000023",
+    "after": []
+   },
+   {
+    "id": "000025",
+    "kind": "add",
+    "by": "mac",
+    "key": "pc",
+    "role": "full",
+    "via": "000023",
+    "after": []
+   },
+   {
+    "id": "000026",
+    "kind": "add",
+    "by": "phone",
+    "key": "x",
+    "role": "full",
+    "via": "000024",
+    "after": []
+   },
+   {
+    "id": "000027",
+    "kind": "add",
+    "by": "x",
+    "key": "pc",
+    "role": "full",
+    "via": "000026",
+    "after": []
+   },
+   {
+    "id": "000028",
+    "kind": "add",
+    "by": "x",
+    "key": "y",
+    "role": "full",
+    "via": "000026",
+    "after": []
+   },
+   {
+    "id": "000029",
+    "kind": "remove",
+    "by": "phone",
+    "via": "000024",
+    "targets": [
+     "x"
+    ],
+    "keep": [
+     "000027",
+     "000028"
+    ]
+   },
+   {
+    "id": "000030",
+    "kind": "remove",
+    "by": "mac",
+    "via": "000023",
+    "targets": [
+     "phone",
+     "x"
+    ],
+    "keep": [
+     "000026",
+     "000027"
+    ]
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "full"
+  }
+ },
+ {
+  "name": "S4f a found phone is paired again; what the thief had added stays out",
+  "network": "000031",
+  "statements": [
+   {
+    "id": "000031",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000032",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000031",
+    "after": []
+   },
+   {
+    "id": "000033",
+    "kind": "add",
+    "by": "mac",
+    "key": "pc",
+    "role": "full",
+    "via": "000031",
+    "after": []
+   },
+   {
+    "id": "000034",
+    "kind": "remove",
+    "by": "mac",
+    "via": "000031",
+    "targets": [
+     "phone"
+    ],
+    "keep": []
+   },
+   {
+    "id": "000035",
+    "kind": "add",
+    "by": "phone",
+    "key": "x",
+    "role": "full",
+    "via": "000032",
+    "after": []
+   },
+   {
+    "id": "000036",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000031",
+    "after": [
+     "000034"
+    ]
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "full",
+   "phone": "full"
+  }
+ },
+ {
+  "name": "two devices in a chain are removed at once, the one behind them stays",
+  "network": "000037",
+  "statements": [
+   {
+    "id": "000037",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000038",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000037",
+    "after": []
+   },
+   {
+    "id": "000039",
+    "kind": "add",
+    "by": "phone",
+    "key": "x",
+    "role": "full",
+    "via": "000038",
+    "after": []
+   },
+   {
+    "id": "000040",
+    "kind": "add",
+    "by": "x",
+    "key": "y",
+    "role": "full",
+    "via": "000039",
+    "after": []
+   },
+   {
+    "id": "000041",
+    "kind": "remove",
+    "by": "mac",
+    "via": "000037",
+    "targets": [
+     "phone",
+     "x"
+    ],
+    "keep": [
+     "000039",
+     "000040"
+    ]
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "y": "full"
+  }
+ },
+ {
+  "name": "S12 what a limited server signed doesn't wake up when it's made full",
+  "network": "000042",
+  "statements": [
+   {
+    "id": "000042",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000043",
+    "kind": "add",
+    "by": "mac",
+    "key": "vps",
+    "role": "limited",
+    "via": "000042",
+    "after": []
+   },
+   {
+    "id": "000044",
+    "kind": "remove",
+    "by": "vps",
+    "via": "000043",
+    "targets": [
+     "mac"
+    ],
+    "keep": []
+   },
+   {
+    "id": "000045",
+    "kind": "add",
+    "by": "mac",
+    "key": "vps",
+    "role": "full",
+    "via": "000042",
+    "after": []
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "vps": "full"
+  }
+ },
+ {
+  "name": "S4d the thief makes the PC limited first; removing him there still counts",
+  "network": "000046",
+  "statements": [
+   {
+    "id": "000046",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000047",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000046",
+    "after": []
+   },
+   {
+    "id": "000048",
+    "kind": "add",
+    "by": "mac",
+    "key": "pc",
+    "role": "full",
+    "via": "000046",
+    "after": []
+   },
+   {
+    "id": "000049",
+    "kind": "remove",
+    "by": "phone",
+    "via": "000047",
+    "targets": [
+     "pc"
+    ],
+    "keep": []
+   },
+   {
+    "id": "000050",
+    "kind": "add",
+    "by": "phone",
+    "key": "pc",
+    "role": "limited",
+    "via": "000047",
+    "after": [
+     "000049"
+    ]
+   },
+   {
+    "id": "000051",
+    "kind": "remove",
+    "by": "pc",
+    "via": "000048",
+    "targets": [
+     "phone"
+    ],
+    "keep": [
+     "000050"
+    ]
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "limited"
+  }
+ },
+ {
+  "name": "S3 the thief reaches the PC first and removes the Mac; the PC still hears the Mac",
+  "network": "000052",
+  "statements": [
+   {
+    "id": "000052",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000053",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000052",
+    "after": []
+   },
+   {
+    "id": "000054",
+    "kind": "add",
+    "by": "mac",
+    "key": "pc",
+    "role": "full",
+    "via": "000052",
+    "after": []
+   },
+   {
+    "id": "000055",
+    "kind": "remove",
+    "by": "phone",
+    "via": "000053",
+    "targets": [
+     "mac"
+    ],
+    "keep": [
+     "000053",
+     "000054"
+    ]
+   },
+   {
+    "id": "000056",
+    "kind": "remove",
+    "by": "mac",
+    "via": "000052",
+    "targets": [
+     "phone"
+    ],
+    "keep": []
+   }
+  ],
+  "members": {
+   "pc": "full"
+  }
+ },
+ {
+  "name": "S5 two devices remove each other: both are out, the rest go on",
+  "network": "000057",
+  "statements": [
+   {
+    "id": "000057",
+    "kind": "start",
+    "by": "a",
+    "key": "a",
+    "role": "full"
+   },
+   {
+    "id": "000058",
+    "kind": "add",
+    "by": "a",
+    "key": "b",
+    "role": "full",
+    "via": "000057",
+    "after": []
+   },
+   {
+    "id": "000059",
+    "kind": "add",
+    "by": "a",
+    "key": "c",
+    "role": "full",
+    "via": "000057",
+    "after": []
+   },
+   {
+    "id": "000060",
+    "kind": "remove",
+    "by": "a",
+    "via": "000057",
+    "targets": [
+     "b"
+    ],
+    "keep": []
+   },
+   {
+    "id": "000061",
+    "kind": "remove",
+    "by": "b",
+    "via": "000058",
+    "targets": [
+     "a"
+    ],
+    "keep": [
+     "000058",
+     "000059"
+    ]
+   }
+  ],
+  "members": {
+   "c": "full"
+  }
+ },
+ {
+  "name": "S5 and the right one is paired again",
+  "network": "000057",
+  "statements": [
+   {
+    "id": "000057",
+    "kind": "start",
+    "by": "a",
+    "key": "a",
+    "role": "full"
+   },
+   {
+    "id": "000058",
+    "kind": "add",
+    "by": "a",
+    "key": "b",
+    "role": "full",
+    "via": "000057",
+    "after": []
+   },
+   {
+    "id": "000059",
+    "kind": "add",
+    "by": "a",
+    "key": "c",
+    "role": "full",
+    "via": "000057",
+    "after": []
+   },
+   {
+    "id": "000060",
+    "kind": "remove",
+    "by": "a",
+    "via": "000057",
+    "targets": [
+     "b"
+    ],
+    "keep": []
+   },
+   {
+    "id": "000061",
+    "kind": "remove",
+    "by": "b",
+    "via": "000058",
+    "targets": [
+     "a"
+    ],
+    "keep": [
+     "000058",
+     "000059"
+    ]
+   },
+   {
+    "id": "000062",
+    "kind": "add",
+    "by": "c",
+    "key": "a",
+    "role": "full",
+    "via": "000059",
+    "after": [
+     "000061"
+    ]
+   }
+  ],
+  "members": {
+   "a": "full",
+   "c": "full"
+  }
+ },
+ {
+  "name": "several devices that had added each other are sold one after the other",
+  "network": "000063",
+  "statements": [
+   {
+    "id": "000063",
+    "kind": "start",
+    "by": "a",
+    "key": "a",
+    "role": "full"
+   },
+   {
+    "id": "000064",
+    "kind": "add",
+    "by": "a",
+    "key": "b",
+    "role": "full",
+    "via": "000063",
+    "after": []
+   },
+   {
+    "id": "000065",
+    "kind": "add",
+    "by": "b",
+    "key": "c",
+    "role": "full",
+    "via": "000064",
+    "after": []
+   },
+   {
+    "id": "000066",
+    "kind": "add",
+    "by": "c",
+    "key": "d",
+    "role": "full",
+    "via": "000065",
+    "after": []
+   },
+   {
+    "id": "000067",
+    "kind": "remove",
+    "by": "b",
+    "via": "000064",
+    "targets": [
+     "a"
+    ],
+    "keep": [
+     "000064"
+    ]
+   },
+   {
+    "id": "000068",
+    "kind": "remove",
+    "by": "c",
+    "via": "000065",
+    "targets": [
+     "a",
+     "b"
+    ],
+    "keep": [
+     "000064",
+     "000065"
+    ]
+   },
+   {
+    "id": "000069",
+    "kind": "remove",
+    "by": "d",
+    "via": "000066",
+    "targets": [
+     "a",
+     "b",
+     "c"
+    ],
+    "keep": [
+     "000064",
+     "000065",
+     "000066"
+    ]
+   }
+  ],
+  "members": {
+   "d": "full"
+  }
+ },
+ {
+  "name": "S6 the first device is sold, the others go on",
+  "network": "000070",
+  "statements": [
+   {
+    "id": "000070",
+    "kind": "start",
+    "by": "a",
+    "key": "a",
+    "role": "full"
+   },
+   {
+    "id": "000071",
+    "kind": "add",
+    "by": "a",
+    "key": "b",
+    "role": "full",
+    "via": "000070",
+    "after": []
+   },
+   {
+    "id": "000072",
+    "kind": "add",
+    "by": "b",
+    "key": "c",
+    "role": "full",
+    "via": "000071",
+    "after": []
+   },
+   {
+    "id": "000073",
+    "kind": "remove",
+    "by": "c",
+    "via": "000072",
+    "targets": [
+     "a"
+    ],
+    "keep": [
+     "000071"
+    ]
+   }
+  ],
+  "members": {
+   "b": "full",
+   "c": "full"
+  }
+ },
+ {
+  "name": "S6 and they can add new ones",
+  "network": "000070",
+  "statements": [
+   {
+    "id": "000070",
+    "kind": "start",
+    "by": "a",
+    "key": "a",
+    "role": "full"
+   },
+   {
+    "id": "000071",
+    "kind": "add",
+    "by": "a",
+    "key": "b",
+    "role": "full",
+    "via": "000070",
+    "after": []
+   },
+   {
+    "id": "000072",
+    "kind": "add",
+    "by": "b",
+    "key": "c",
+    "role": "full",
+    "via": "000071",
+    "after": []
+   },
+   {
+    "id": "000073",
+    "kind": "remove",
+    "by": "c",
+    "via": "000072",
+    "targets": [
+     "a"
+    ],
+    "keep": [
+     "000071"
+    ]
+   },
+   {
+    "id": "000074",
+    "kind": "add",
+    "by": "b",
+    "key": "d",
+    "role": "full",
+    "via": "000071",
+    "after": []
+   }
+  ],
+  "members": {
+   "b": "full",
+   "c": "full",
+   "d": "full"
+  }
+ },
+ {
+  "name": "S6 the first device leaves by itself",
+  "network": "000075",
+  "statements": [
+   {
+    "id": "000075",
+    "kind": "start",
+    "by": "a",
+    "key": "a",
+    "role": "full"
+   },
+   {
+    "id": "000076",
+    "kind": "add",
+    "by": "a",
+    "key": "b",
+    "role": "full",
+    "via": "000075",
+    "after": []
+   },
+   {
+    "id": "000077",
+    "kind": "add",
+    "by": "a",
+    "key": "c",
+    "role": "full",
+    "via": "000075",
+    "after": []
+   },
+   {
+    "id": "000078",
+    "kind": "remove",
+    "by": "a",
+    "via": "000075",
+    "targets": [
+     "a"
+    ],
+    "keep": [
+     "000076",
+     "000077"
+    ]
+   }
+  ],
+  "members": {
+   "b": "full",
+   "c": "full"
+  }
+ },
+ {
+  "name": "S12 a hacked server can neither add nor remove",
+  "network": "000079",
+  "statements": [
+   {
+    "id": "000079",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000080",
+    "kind": "add",
+    "by": "mac",
+    "key": "vps",
+    "role": "limited",
+    "via": "000079",
+    "after": []
+   },
+   {
+    "id": "000081",
+    "kind": "add",
+    "by": "vps",
+    "key": "x",
+    "role": "full",
+    "via": "000080",
+    "after": []
+   },
+   {
+    "id": "000082",
+    "kind": "remove",
+    "by": "vps",
+    "via": "000080",
+    "targets": [
+     "mac"
+    ],
+    "keep": []
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "vps": "limited"
+  }
+ },
+ {
+  "name": "S12 but it can leave",
+  "network": "000079",
+  "statements": [
+   {
+    "id": "000079",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000080",
+    "kind": "add",
+    "by": "mac",
+    "key": "vps",
+    "role": "limited",
+    "via": "000079",
+    "after": []
+   },
+   {
+    "id": "000081",
+    "kind": "add",
+    "by": "vps",
+    "key": "x",
+    "role": "full",
+    "via": "000080",
+    "after": []
+   },
+   {
+    "id": "000082",
+    "kind": "remove",
+    "by": "vps",
+    "via": "000080",
+    "targets": [
+     "mac"
+    ],
+    "keep": []
+   },
+   {
+    "id": "000083",
+    "kind": "remove",
+    "by": "vps",
+    "via": "000080",
+    "targets": [
+     "vps"
+    ],
+    "keep": []
+   }
+  ],
+  "members": {
+   "mac": "full"
+  }
+ },
+ {
+  "name": "S15 removed by mistake and paired again",
+  "network": "000084",
+  "statements": [
+   {
+    "id": "000084",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000085",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000084",
+    "after": []
+   },
+   {
+    "id": "000086",
+    "kind": "add",
+    "by": "mac",
+    "key": "pc",
+    "role": "full",
+    "via": "000084",
+    "after": []
+   },
+   {
+    "id": "000087",
+    "kind": "remove",
+    "by": "mac",
+    "via": "000084",
+    "targets": [
+     "phone"
+    ],
+    "keep": []
+   },
+   {
+    "id": "000088",
+    "kind": "add",
+    "by": "pc",
+    "key": "phone",
+    "role": "full",
+    "via": "000086",
+    "after": [
+     "000087"
+    ]
+   }
+  ],
+  "members": {
+   "mac": "full",
+   "pc": "full",
+   "phone": "full"
+  }
+ },
+ {
+  "name": "a device the remover hadn't heard of drops out",
+  "network": "000089",
+  "statements": [
+   {
+    "id": "000089",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000090",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000089",
+    "after": []
+   },
+   {
+    "id": "000091",
+    "kind": "add",
+    "by": "mac",
+    "key": "pc",
+    "role": "full",
+    "via": "000089",
+    "after": []
+   },
+   {
+    "id": "000092",
+    "kind": "add",
+    "by": "mac",
+    "key": "tv",
+    "role": "full",
+    "via": "000089",
+    "after": []
+   },
+   {
+    "id": "000093",
+    "kind": "remove",
+    "by": "phone",
+    "via": "000090",
+    "targets": [
+     "mac"
+    ],
+    "keep": [
+     "000090",
+     "000091"
+    ]
+   }
+  ],
+  "members": {
+   "pc": "full",
+   "phone": "full"
+  }
+ },
+ {
+  "name": "and comes back when a person says it's theirs",
+  "network": "000089",
+  "statements": [
+   {
+    "id": "000089",
+    "kind": "start",
+    "by": "mac",
+    "key": "mac",
+    "role": "full"
+   },
+   {
+    "id": "000090",
+    "kind": "add",
+    "by": "mac",
+    "key": "phone",
+    "role": "full",
+    "via": "000089",
+    "after": []
+   },
+   {
+    "id": "000091",
+    "kind": "add",
+    "by": "mac",
+    "key": "pc",
+    "role": "full",
+    "via": "000089",
+    "after": []
+   },
+   {
+    "id": "000092",
+    "kind": "add",
+    "by": "mac",
+    "key": "tv",
+    "role": "full",
+    "via": "000089",
+    "after": []
+   },
+   {
+    "id": "000093",
+    "kind": "remove",
+    "by": "phone",
+    "via": "000090",
+    "targets": [
+     "mac"
+    ],
+    "keep": [
+     "000090",
+     "000091"
+    ]
+   },
+   {
+    "id": "000094",
+    "kind": "add",
+    "by": "pc",
+    "key": "tv",
+    "role": "full",
+    "via": "000091",
+    "after": []
+   }
+  ],
+  "members": {
+   "pc": "full",
+   "phone": "full",
+   "tv": "full"
+  }
+ },
+ {
+  "name": "a removed device can't add itself back",
+  "network": "000095",
+  "statements": [
+   {
+    "id": "000095",
+    "kind": "start",
+    "by": "a",
+    "key": "a",
+    "role": "full"
+   },
+   {
+    "id": "000096",
+    "kind": "add",
+    "by": "a",
+    "key": "b",
+    "role": "full",
+    "via": "000095",
+    "after": []
+   },
+   {
+    "id": "000097",
+    "kind": "remove",
+    "by": "a",
+    "via": "000095",
+    "targets": [
+     "b"
+    ],
+    "keep": []
+   },
+   {
+    "id": "000098",
+    "kind": "add",
+    "by": "b",
+    "key": "b",
+    "role": "full",
+    "via": "000096",
+    "after": [
+     "000097"
+    ]
+   }
+  ],
+  "members": {
+   "a": "full"
+  }
+ }
+]

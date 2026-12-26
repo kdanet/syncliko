@@ -1,0 +1,4 @@
+[Syncliko]
+title=Syncliko
+description=Your own devices share the clipboard and files
+ports=47833/tcp

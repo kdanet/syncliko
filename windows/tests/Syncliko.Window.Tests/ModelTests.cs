@@ -195,7 +195,7 @@ public class ModelTests
     public void UpdatesInTheSettings() => With(async (_, ui, m) =>
     {
         var releases = """[{"tag_name":"v0.8.0","assets":[{"name":"x.exe"}]}]""";
-        var u = new Updates(new UpdatesTests.Memory(), "0.7.0", "x.exe", _ => releases is null ? throw new HttpRequestException() : Task.FromResult(System.Text.Encoding.UTF8.GetBytes(releases)));
+        var u = new Updates(new UpdatesTests.Memory(), "0.7.0", "x.exe", async _ => { await Task.Delay(20); return releases is null ? throw new HttpRequestException() : System.Text.Encoding.UTF8.GetBytes(releases); });
         var s = new SettingsModel(m, new Registry(true), u, ui);
         Assert.Equal((Texts.NotChecked, false, true), (s.UpdateState, s.HasUpdate, s.ChecksForUpdates));
         var states = new List<string>();

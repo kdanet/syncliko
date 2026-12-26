@@ -164,8 +164,10 @@ Interop test of the Kotlin client against the Swift server:
 - **Privacy:**
   - Everything you copy is synced and kept in history, including passwords and 2FA codes. Copies that the source
     app marks as secret (`org.nspasteboard.ConcealedType` on the Mac, `EXTRA_IS_SENSITIVE` on Android) carry a
-    `sensitive` flag, and the receiving side sets the same mark on its clipboard. Nothing is filtered, but Recent
-    shows such copies as "Password or code" until you reveal them (can be turned off in Settings).
+    `sensitive` flag, and the receiving side sets the same mark on its clipboard. Recent shows such copies as
+    "Password or code" until you reveal them (can be turned off in Settings).
+  - The one thing left out is what a program puts on the Mac's clipboard for a moment, such as a text expander does to
+    paste (`org.nspasteboard.TransientType`), unless it's marked as a secret, too.
   - On the Mac the history folder is readable only by you. Settings → General → Keep in Recent turns history off.
   - The Mac reads the pasteboard only when a phone can receive the copy, or to keep it in Recent for quick paste. The
     latter needs the shortcut to be on, Recent not to be off, a paired device and clipboard access set to Always Allow.
@@ -194,7 +196,7 @@ UI snapshots (Debug builds only): `build/DerivedData/Build/Products/Debug/Syncli
 -SynclikoSnapshot /tmp/shots` renders the menu, settings and pairing window in light and dark on made-up data. It also
 moves the pointer, clicks a clip, presses ⌘1 and ⌘2, searches and undoes (on a pasteboard of its own), prints `ok` or
 `FAIL` for each, and
-quits. Add `-AppleLanguages '(en)'` for English.
+quits. Add `-AppleLanguages '(en)'` for English, and `-SynclikoSnapshotOnly panel` for quick paste alone.
 
 On first use:
 - **Privacy & Security → Paste from Other Apps → Syncliko → Always Allow.** Otherwise macOS 15.4+ asks on every
@@ -207,6 +209,22 @@ On first use:
 `NSPanel`, the shortcut a Carbon hot key, so neither needs a permission. Pasting does: Syncliko posts ⌘V to the app in
 front if it's allowed to under Privacy & Security → Accessibility ("Device Control and Data Access" on macOS 27.0 to
 27.2, "System & App Protection Override" since 27.3, where it's given per app), and otherwise only copies the clip. The default shortcut is off while VoiceOver runs, because ⌃⌥ are its keys.
+
+With ⌃⌥ kept down, every further V goes to the next clip, and letting go of both picks it. In the panel:
+
+| Keys | What |
+|---|---|
+| ↑ ↓, ↩ | Select, paste |
+| ⌘1–⌘9 | Paste one of the first nine |
+| ⌥↩ | Copy without pasting |
+| ⌘P, ⌘⌫ | Pin, delete (⌘Z undoes that) |
+| ⌘Y | Preview on or off |
+
+Search looks through the first few hundred characters at once and through the rest of long texts in the background. Clips
+hidden as "Password or code" are never searched.
+
+If the clip is only copied although Syncliko is allowed there, remove it from that list with −, add it again with + and
+restart Syncliko: macOS sometimes keeps a permission that no longer works.
 
 ### Files
 

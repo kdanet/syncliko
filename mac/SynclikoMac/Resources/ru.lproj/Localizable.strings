@@ -155,6 +155,13 @@
 "Quick paste" = "Быстрая вставка";
 "Quick paste: press %@ in any app, pick a clip, and it’s pasted there" = "Быстрая вставка: нажмите %@ в любом приложении и выберите копию — она вставится туда";
 "Paste" = "Вставить";
+"Copy Without Pasting (⌥↩)" = "Скопировать без вставки (⌥↩)";
+"Preview" = "Просмотр";
+"Preview (⌘Y)" = "Просмотр (⌘Y)";
+"Only the beginning is shown" = "Показано только начало";
+"Characters: %lld" = "Символов: %lld";
+"Searching…" = "Поиск…";
+"Keep %@ down and press %@ again to go down the list. Let go to pick." = "Удерживайте %@ и нажимайте %@ ещё, чтобы идти вниз по списку. Отпустите, чтобы выбрать.";
 "Copied. Press ⌘V to paste" = "Скопировано. Нажмите ⌘V, чтобы вставить";
 "Let Syncliko paste for you" = "Разрешите Syncliko вставлять за вас";
 "Allow…" = "Разрешить…";

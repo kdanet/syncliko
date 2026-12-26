@@ -41,6 +41,9 @@ struct KeyShortcut: Equatable {
         Self.symbols(modifiers) + (Self.keyNames[keyCode] ?? layout?.character(for: keyCode)?.uppercased() ?? "#\(keyCode)")
     }
 
+    /// The key without the modifiers: "V".
+    @MainActor var keyLabel: String { String(label.dropFirst(Self.symbols(modifiers).count)) }
+
     static func symbols(_ modifiers: NSEvent.ModifierFlags) -> String {
         zip([.control, .option, .shift, .command], ["⌃", "⌥", "⇧", "⌘"]).filter { modifiers.contains($0.0) }.map(\.1).joined()
     }

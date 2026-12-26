@@ -78,7 +78,7 @@
           <p>The phone and the Mac pair once with a QR code that carries the Mac’s certificate fingerprint and a one-time token. Both screens show the same 6-digit code, so you can confirm it’s really your Mac. From then on they talk over TLS 1.3, and each side checks the other’s certificate.</p>
           <p>Your devices form a network without a server. The device you pair with signs a note that the new one belongs to you, and passes it on, so the rest accept it without pairing again. A removal is signed and passed on the same way.</p>
           <p>Over Tailscale, traffic may pass through Tailscale’s relays, still encrypted end to end between your devices.</p>
-          <p>Everything you copy is synced, passwords and 2FA codes included. Nothing is filtered or held back.</p>
+          <p>Everything you copy is synced, passwords and 2FA codes included. The one thing left out is what a program puts on the Mac’s clipboard for a moment by itself, such as a text expander.</p>
         </div>
         <dl class="specs">
           <dt>Encryption</dt><dd>TLS 1.3, mutual authentication, certificates pinned by SHA-256</dd>

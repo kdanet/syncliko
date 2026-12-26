@@ -62,6 +62,18 @@ struct HistoryItem: Identifiable, Equatable {
         preview.localizedStandardContains(query) || (peerName?.localizedStandardContains(query) ?? false)
     }
 
+    /// There is more text than `preview` has, so `matches` doesn't see all of it.
+    var isLong: Bool { clip.kind != .image && (clip.content.count > 2_000 || preview.count >= 390) }
+
+    /// The words around the first place in the whole text that has `query`. Takes a while for megabytes.
+    nonisolated static func excerpt(of content: Data, around query: String) -> String? {
+        let text = String(decoding: content, as: UTF8.self)
+        guard let found = text.localizedStandardRange(of: query) else { return nil }
+        let start = text.index(found.lowerBound, offsetBy: -20, limitedBy: text.startIndex) ?? text.startIndex
+        let end = text.index(found.upperBound, offsetBy: 200, limitedBy: text.endIndex) ?? text.endIndex
+        return (start == text.startIndex ? "" : "…") + text[start..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     /// The link to open, for a clip that is one.
     var link: URL? {
         guard clip.kind == .url, let text = clip.text else { return nil }

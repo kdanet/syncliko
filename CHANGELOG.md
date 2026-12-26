@@ -28,6 +28,24 @@ The first beta for Linux and Windows. It works with phones and Macs that have 0.
 **Not tried enough yet:** real PCs, above all sleep, Wi-Fi and notifications. Please [tell](https://github.com/kdanet/syncliko/issues) what
 goes wrong.
 
+## 0.7.0 — unreleased
+
+**Mac**
+
+- Quick paste works like ⌘Tab: keep ⌃⌥ down and press V again to go down the list, and let go to paste.
+- The quick paste panel shows a clip in full next to the list, the text with its lines or the picture. ⌘Y or the button in the
+  search field turns the preview on and off.
+- In the panel, ⌘P pins the selected clip, ⌘⌫ deletes it (⌘Z brings it back), and ⌥↩ copies it without pasting.
+- Search finds words anywhere in a long text, not only near its beginning, and shows what is around them.
+
+## 0.6.1 — unreleased
+
+**Mac**
+
+- What a program puts on the clipboard only for a moment, such as a text expander does to paste, no longer goes to your other
+  devices or to Recent. Passwords still do.
+- The quick paste panel opens above Spotlight and other apps' floating windows.
+
 ## 0.6.0 — 2026-12-25
 
 Everything since 0.4.0; there was no release of 0.5.

@@ -134,7 +134,11 @@ fn compare(a: &Value, to: &async_channel::Sender<Value>, bin: &adw::Bin) -> adw:
     let all = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).build();
     all.append(&digits);
     all.append(&row);
-    no.connect_clicked(glib::clone!(#[strong] to, move |_| { let _ = to.try_send(json!({"do": "answer", "yes": false})); }));
+    // The page goes at once, or it would show our own "no" as a failure.
+    no.connect_clicked(glib::clone!(#[strong] to, #[weak] bin, move |_| {
+        let _ = to.try_send(json!({"do": "answer", "yes": false}));
+        let _ = bin.activate_action("navigation.pop", None);
+    }));
     yes.connect_clicked(glib::clone!(#[strong] to, #[weak] bin, #[strong] name, move |_| {
         let _ = to.try_send(json!({"do": "answer", "yes": true}));
         bin.set_child(Some(&message("network-transmit-receive-symbolic", &format!("{} {name}", t("Now confirm on", "Теперь подтвердите на")), "", None)));

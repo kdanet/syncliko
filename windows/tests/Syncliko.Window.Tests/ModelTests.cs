@@ -251,8 +251,8 @@ public class ModelTests
         p.JoinInvite();
         await OneThread.Until(() => p.IsCompare);
         p.Decline();
-        await OneThread.Until(() => p.IsWays);
-        await Task.Delay(100);
+        Assert.True(p.IsWays);
+        await OneThread.Until(() => agent.Left == 1);
         Assert.True(p.IsWays);
         Assert.Equal(["""{"do":"join","invite":"syncliko://pair/ABC"}""", """{"do":"answer","yes":false}"""], agent.Asked);
     });

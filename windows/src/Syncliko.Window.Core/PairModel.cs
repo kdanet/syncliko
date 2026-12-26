@@ -139,8 +139,12 @@ public sealed class PairModel(AgentClient agent, IUi ui) : Observable
     public async void Decline()
     {
         if (_talk is not { } talk) return;
+        // Over at once: the agent's "declined" can be here sooner than we are back from telling it, and would look like a failure.
+        _run++;
+        _talk = null;
+        Step = Step.Ways;
         await talk.Say(Request.Answer(false)); // tells the other device
-        if (talk == _talk) Back();
+        await talk.DisposeAsync();
     }
 }
 

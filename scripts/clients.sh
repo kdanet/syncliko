@@ -15,8 +15,11 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 for workflow in Windows Linux; do
   run=$(gh run list --repo $REPO --commit "$COMMIT" --workflow $workflow --status success --limit 1 --json databaseId --jq '.[].databaseId')
   [[ -n "$run" ]] || die "no successful $workflow run for $COMMIT; push it and wait for https://github.com/$REPO/actions"
-  gh run download "$run" --repo $REPO --dir "$TMP/$workflow" --pattern 'Syncliko-*'
+  for artifact in ${(f)"$(gh api "repos/$REPO/actions/runs/$run/artifacts" --jq '.artifacts[].name | select(startswith("Syncliko-"))')"}; do
+    gh run download "$run" --repo $REPO --name "$artifact" --dir "$TMP/$workflow/$artifact" &
+  done
 done
+wait # whatever failed is missing below
 mkdir -p "$OUT"
 for exe in "$TMP"/Windows/*/*.exe; do (cd "${exe:h}" && shasum -a 256 -c "${exe:t}.sha256" >/dev/null) || die "${exe:t} arrived damaged"; done
 for file in $FILES; do

@@ -24,7 +24,6 @@ public sealed class SettingsModel(MainModel main, IAutostart autostart, Updates 
     }
 
     public bool HasUpdate => updates.Available is not null;
-    public bool CanCheck => !_isChecking;
     public string UpdateState => _isChecking ? Texts.Checking : updates.Available is { } v ? Texts.Newer(v) : _hasFailed ? Texts.CheckFailed : updates.Memory.Checked is null ? Texts.NotChecked : Texts.UpToDate;
 
     public async void CheckNow() => await Check();
@@ -42,7 +41,7 @@ public sealed class SettingsModel(MainModel main, IAutostart autostart, Updates 
     /// <summary>The agent may have found something meanwhile.</summary>
     public void Refresh() => Changed();
 
-    void Changed() { Raise(nameof(HasUpdate)); Raise(nameof(CanCheck)); Raise(nameof(UpdateState)); }
+    void Changed() { Raise(nameof(HasUpdate)); Raise(nameof(UpdateState)); }
 
     public void Download() => ui.OpenPage(updates.Page);
 

@@ -40,6 +40,9 @@ static class Words
         $"The clocks of this device and {device} are {Math.Abs(by) / 60_000} min apart. After a break an older copy may win.",
         $"Часы этого устройства и {device} расходятся на {Math.Abs(by) / 60_000} мин. После обрыва связи может победить более старая копия.");
     public static string Cloned(string device) => T($"Two machines use the key of {device}. Remove it and pair both again.", $"Ключом {device} пользуются два компьютера. Удалите его и сопрягите оба заново.");
+    public static string Newer(string version) => T($"Syncliko {version} is out", $"Вышел Syncliko {version}");
+    public static string NewerBody => T("Download it and install it over this one. Your devices stay paired.", "Скачайте и установите поверх этой версии. Сопрягать устройства заново не нужно.");
+    public static string ShowPage => T("Open the page", "Открыть страницу");
 
     /// <summary>Why a file didn't come. What isn't known stays English.</summary>
     public static string Why(string? error) => error switch

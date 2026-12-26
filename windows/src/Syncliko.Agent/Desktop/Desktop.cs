@@ -13,6 +13,8 @@ interface IDesktop
     /// <summary>Opens the window, with `add` at the page for a new device.</summary>
     void OpenWindow(bool add);
     void ShowInFolder(string path);
+    /// <summary>In the browser.</summary>
+    void OpenPage(Uri page);
 }
 
 /// <summary>Connects clipboard, notifications and icon of this session with the network. The same as linux/crates/cli/src/agent.rs, but in one process with the
@@ -42,6 +44,7 @@ sealed class Desktop : IAsyncDisposable
 
     public void Copied(Raw raw) => Post(() => Send(raw));
     public void Pressed(string id, string key) => Post(() => Answer(id, key));
+    public void Newer(string version) => Post(() => Say(Words.Newer(version), Words.NewerBody, pressed: If("open", () => _windows.OpenPage(Syncliko.Client.Updates.PageOf(version))), buttons: new Button("open", Words.ShowPage)));
     public void Pause(bool on) => _node.SetMode(on ? Mode.Paused : Mode.Auto);
 
     void Post(Func<Task> work) => _work.Writer.TryWrite(work);

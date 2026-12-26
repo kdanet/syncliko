@@ -4,6 +4,7 @@
 mod agent;
 mod api;
 mod daemon;
+mod updates;
 
 use api::{Answer, DeviceInfo, Request, decode, encode};
 use clap::{Parser, Subcommand};
@@ -83,6 +84,11 @@ enum Command {
         #[arg(long)] name: Option<String>,
         /// Neither announce this device on the local network nor look for others
         #[arg(long)] no_discovery: bool,
+    },
+    /// Look for a newer Syncliko on GitHub
+    Updates {
+        /// Whether to look once a day
+        #[arg(long, value_name = "on|off", value_parser = clap::builder::PossibleValuesParser::new(["on", "off"]))] automatic: Option<String>,
     },
     /// Connect the clipboard of this desktop session with the service
     #[cfg(target_os = "linux")]
@@ -231,6 +237,7 @@ async fn run(cli: Cli) -> Result<()> {
         return Ok(());
     }
     if let Command::Service { action } = cli.command { return service(action) }
+    if let Command::Updates { automatic } = cli.command { return look_for_updates(&paths, automatic.map(|a| a == "on"), cli.json).await }
     #[cfg(target_os = "linux")]
     if let Command::Agent = cli.command { return agent::run(&paths).await }
     let once = !matches!(cli.command, Command::Watch | Command::Allow { .. } | Command::Status | Command::Pause | Command::Resume);
@@ -346,8 +353,19 @@ async fn command(cli: Cli, c: &mut Client) -> Result<()> {
         Command::Resume => { c.ask(Request::Pause { on: false }).await?; }
         #[cfg(target_os = "linux")]
         Command::Agent => unreachable!("handled before"),
-        Command::Run { .. } | Command::Service { .. } => unreachable!("handled before"),
+        Command::Run { .. } | Command::Service { .. } | Command::Updates { .. } => unreachable!("handled before"),
     }
+    Ok(())
+}
+
+async fn look_for_updates(paths: &Paths, automatic: Option<bool>, json: bool) -> Result<()> {
+    let m = match automatic {
+        Some(on) => updates::Memory::change(&paths.state, |m| m.automatic = on)?,
+        None => updates::check(&paths.state).await.or_else(|_| fail(5, "GitHub can't be reached"))?,
+    };
+    if json { println!("{}", serde_json::json!({"is": "updates", "version": updates::VERSION, "available": m.newer(), "page": m.newer().map(updates::page), "automatic": m.automatic})) }
+    else if let Some(v) = m.newer() { println!("Syncliko {v} is out, this is {}: {}", updates::VERSION, updates::page(v)) }
+    else if automatic.is_none() { println!("Syncliko {} is the newest.", updates::VERSION) }
     Ok(())
 }
 

@@ -19,6 +19,8 @@ public class ArgumentsTests
         Assert.Equal(new Command.Allow("vps", true), Read("allow vps --no"));
         Assert.Equal(new Command.Run(true, 4000, "PC", true), Read("run --headless --port 4000 --name=PC --no-discovery"));
         Assert.Equal(new Command.Manage("stop"), Read("service stop"));
+        Assert.Equal(new Command.Updates(null), Read("updates"));
+        Assert.Equal(new Command.Updates(false), Read("updates --automatic off"));
         var r = Assert.IsType<Command.Remove>(Read("remove a b --yes"));
         Assert.Equal("a b True", $"{string.Join(' ', r.Device)} {r.Yes}");
         var c = Assert.IsType<Command.Copy>(Read("copy --to a --secret --to=b --type image/png"));
@@ -41,7 +43,7 @@ public class ArgumentsTests
 
     [Theory]
     [InlineData("")] [InlineData("dance")] [InlineData("--dance")] [InlineData("status --dance")] [InlineData("status now")] [InlineData("pair --full --limited")] [InlineData("send a")]
-    [InlineData("send --to a")] [InlineData("send a --to")] [InlineData("allow")] [InlineData("run --port 70000")] [InlineData("run --name a --name b")] [InlineData("service")] [InlineData("service dance")]
+    [InlineData("send --to a")] [InlineData("send a --to")] [InlineData("allow")] [InlineData("run --port 70000")] [InlineData("run --name a --name b")] [InlineData("service")] [InlineData("service dance")] [InlineData("updates --automatic maybe")]
     public void Mistakes(string line) => Assert.True(Assert.IsType<Command.Print>(Read(line)).IsError);
 
     [Theory]
@@ -49,5 +51,5 @@ public class ArgumentsTests
     public void Questions(string line) => Assert.False(Assert.IsType<Command.Print>(Read(line)).IsError);
 
     [Fact]
-    public void Version() => Assert.Matches(@"^syncliko \d+\.\d+\.\d+$", Assert.IsType<Command.Print>(Read("-V")).Text);
+    public void Version() => Assert.Matches(@"^syncliko \d+\.\d+\.\d+(-beta\.\d+)?$", Assert.IsType<Command.Print>(Read("-V")).Text);
 }

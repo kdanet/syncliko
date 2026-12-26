@@ -125,6 +125,7 @@ sealed class FakeUi : IUi
     public Action<IReadOnlyList<MineRow>> Tick = _ => { };
     public IReadOnlyList<string> Files = [];
     public string? Copied, Shown;
+    public Uri? Page;
     public List<string> Reasons = [];
     public List<(string Name, string Note, bool Mine)> Offered = [];
 
@@ -134,5 +135,6 @@ sealed class FakeUi : IUi
     public Task<IReadOnlyList<string>> PickFiles(string device) => Task.FromResult(Files);
     public Task<bool> Verify(string reason) { Reasons.Add(reason); return Task.FromResult(Verified); }
     public void ShowInFolder(string path) => Shown = path;
+    public void OpenPage(Uri page) => Page = page;
     public void CopySecret(string text) => Copied = text;
 }

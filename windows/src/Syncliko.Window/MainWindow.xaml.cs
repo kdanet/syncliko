@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -26,6 +27,8 @@ public sealed partial class MainWindow : Window, IUi
     double _scale;
     ContentDialog? _dialog;
 
+    static string Version => typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+
     public MainModel Main { get; }
     public PairModel Pair { get; }
     public SettingsModel Settings { get; }
@@ -35,7 +38,7 @@ public sealed partial class MainWindow : Window, IUi
         var agent = Agent.Connect();
         Main = new MainModel(agent, this);
         Pair = new PairModel(agent, this);
-        Settings = new SettingsModel(Main, new Autostart(), typeof(MainWindow).Assembly.GetName().Version!.ToString(3));
+        Settings = new SettingsModel(Main, new Autostart(), new Updates(new UpdateMemory(), Version, Updates.Asset, Updates.GitHub(Version)), this);
         InitializeComponent();
         _handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         ExtendsContentIntoTitleBar = true;
@@ -180,6 +183,12 @@ public sealed partial class MainWindow : Window, IUi
     public void ShowInFolder(string path)
     {
         try { using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false }); }
+        catch (System.ComponentModel.Win32Exception e) { Main.Say(e.Message, error: true); }
+    }
+
+    public void OpenPage(Uri page)
+    {
+        try { using var _ = Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true }); }
         catch (System.ComponentModel.Win32Exception e) { Main.Say(e.Message, error: true); }
     }
 

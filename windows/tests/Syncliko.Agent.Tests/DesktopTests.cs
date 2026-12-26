@@ -18,6 +18,7 @@ public class DesktopTests
         public void ShowState(bool paused, int connected) => State = (paused, connected);
         public void OpenWindow(bool add) => Seen.Enqueue(add);
         public void ShowInFolder(string path) => Seen.Enqueue(path);
+        public void OpenPage(Uri page) => Seen.Enqueue(page);
 
         public async Task<T> Next<T>(Func<string>? more = null)
         {
@@ -65,6 +66,19 @@ public class DesktopTests
         await a.Until(() => a.State.Paused);
         Assert.Empty(a.Seen);
         Assert.Empty(b.Seen);
+    }
+
+    [Fact]
+    public async Task A_new_version()
+    {
+        await using var pc = await Computer.Start("PC");
+        var a = new FakeWindows();
+        await using var one = new Desktop(pc.Node, a, new SmallDecoder());
+        one.Newer("0.8.0");
+        var n = await a.Next<Note>();
+        Assert.Equal("Syncliko 0.8.0 is out", n.Title);
+        one.Pressed(n.Id, "open");
+        Assert.Equal("https://github.com/kdanet/syncliko/releases/tag/v0.8.0", (await a.Next<Uri>()).AbsoluteUri);
     }
 
     [Fact]

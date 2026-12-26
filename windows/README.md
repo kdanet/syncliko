@@ -16,7 +16,7 @@ One clipboard for all your devices, without an account. Windows 11, x64 and ARM6
 dotnet test Syncliko.slnx                                             # .NET 10; also runs on Linux and macOS, without the Windows-only tests
 dotnet publish src/Syncliko.Agent -c Release -r win-x64 -p:PublishAot=true -o out/agent      # on Windows, with the C++ build tools
 dotnet publish src/Syncliko.Window -c Release -r win-x64 -o out/window                       # on Windows
-ISCC /DVersion=0.6.0 /DArch=x64 /DAgent=out\agent /DWindow=out\window installer\syncliko.iss
+ISCC /DVersion=0.7.0-beta.1 /DArch=x64 /DAgent=out\agent /DWindow=out\window installer\syncliko.iss
 ```
 
 With `SYNCLIKO_REFERENCE=<linux/target/debug/syncliko>` the tests also run against the Rust reference. `WindowsTests` skip what would change the
@@ -28,5 +28,5 @@ of the machine, so it's for CI or a virtual machine.
 
 ## State
 
-Not released. The tests run on Windows Server and Windows 11 in CI. Nobody has worked with it on a real PC yet: Bonjour between computers, sleep and
+In beta. The tests run on Windows Server and Windows 11 in CI. Nobody has worked with it on a real PC yet: Bonjour between computers, sleep and
 notifications are still to be checked there.

@@ -40,6 +40,8 @@ static class WindowsMachine
         };
     }
 
+    public static Syncliko.Client.Updates Updates() => new(new Syncliko.Client.UpdateMemory(), Service.Version, Syncliko.Client.Updates.Asset, Syncliko.Client.Updates.GitHub(Service.Version));
+
     /// <summary>The folder for downloads, wherever the user has moved it.</summary>
     static unsafe string Downloads()
     {

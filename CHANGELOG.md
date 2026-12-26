@@ -4,6 +4,30 @@ Each release on [GitHub Releases](https://github.com/kdanet/syncliko/releases) c
 `Syncliko.apk` (Android) and `SHA256SUMS`. `scripts/release.sh` takes the release notes from the matching section
 below.
 
+## 0.7.0-beta.1 — unreleased
+
+The first beta for Linux and Windows. It works with phones and Macs that have 0.6.0; nothing changes for them.
+
+**Windows**
+
+- A window for Windows 11, an icon in the taskbar, notifications and the `syncliko` command, in one installer.
+
+**Linux**
+
+- A window for GNOME and other desktops, a tray icon, notifications and the `syncliko` command, as packages for Debian, Ubuntu, Fedora
+  and Arch, and as one file for servers.
+- A server without a screen gets only what you send to it. What it sends waits for your OK.
+
+**Both**
+
+- Pair with a phone, a Mac or another computer by a code, an invite, or by picking a computer nearby. The rest of your devices know it
+  then.
+- Copies and files go directly between your devices, as before: no account, no server.
+- Looks for a new version on GitHub once a day and tells you. It doesn't install anything by itself, and can be switched off.
+
+**Not tried enough yet:** real PCs, above all sleep, Wi-Fi and notifications. Please [tell](https://github.com/kdanet/syncliko/issues) what
+goes wrong.
+
 ## 0.6.0 — 2026-12-25
 
 Everything since 0.4.0; there was no release of 0.5.

@@ -29,6 +29,7 @@ static class Program
                     return p.IsError ? 2 : 0;
                 case Command.Run r: return await Serve(r).ConfigureAwait(false);
                 case Command.Manage m: return Manage(m.What, terminal);
+                case Command.Updates u: return await Look(u, WindowsMachine.Updates(), terminal, json).ConfigureAwait(false);
                 default: return await new Commands(WindowsMachine.This(), terminal, json, new Options(Headless: !Environment.UserInteractive)).Run(command).ConfigureAwait(false);
             }
         }
@@ -69,12 +70,26 @@ static class Program
 
         using var windows = headless ? null : new WindowsDesktop(Quit, End);
         var desktop = windows is null ? null : windows.Desktop = new Desktop(node, windows, new Wic());
+        using var over = new CancellationTokenSource();
+        // Not on a server, where nobody would see it, nor in a second instance.
+        if (desktop is not null && WindowsMachine.Suffix.Length == 0) _ = WindowsMachine.Updates().Watch(desktop.Newer, over.Token);
         await quit.Task.ConfigureAwait(false);
+        await over.CancelAsync().ConfigureAwait(false);
         NetworkChange.NetworkAddressChanged -= Changed;
         settled.Change(Timeout.Infinite, Timeout.Infinite);
         await service.DisposeAsync().ConfigureAwait(false);
         said.Set();
         if (desktop is not null) await desktop.DisposeAsync().ConfigureAwait(false);
+        return 0;
+    }
+
+    static async Task<int> Look(Command.Updates u, Syncliko.Client.Updates updates, Terminal terminal, bool json)
+    {
+        if (u.Automatic is { } on) updates.Memory.Automatic = on;
+        else if (!await updates.Check().ConfigureAwait(false)) throw new Failure(5, "GitHub can't be reached");
+        if (json) terminal.PrintLine(new Answer.Updates(updates.Version, updates.Available, updates.Available is null ? null : updates.Page.AbsoluteUri, updates.Memory.Automatic).ToJson());
+        else if (updates.Available is { } v) terminal.PrintLine($"Syncliko {v} is out, this is {updates.Version}: {updates.Page}");
+        else if (u.Automatic is null) terminal.PrintLine($"Syncliko {updates.Version} is the newest.");
         return 0;
     }
 

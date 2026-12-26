@@ -83,6 +83,7 @@ public sealed record DeviceInfo(
 [JsonDerivedType(typeof(Removed), "removed")]
 [JsonDerivedType(typeof(Delivered), "delivered")]
 [JsonDerivedType(typeof(Notice), "notice")]
+[JsonDerivedType(typeof(Updates), "updates")]
 public abstract record Answer
 {
     Answer() { }
@@ -109,6 +110,9 @@ public abstract record Answer
     public sealed record Removed(string By) : Answer;
     public sealed record Delivered(string Id, string To) : Answer;
     public sealed record Notice(string Message) : Answer;
+
+    /// <summary>Never from the service: what `syncliko updates --json` prints.</summary>
+    public sealed record Updates(string Version, string? Available, string? Page, bool Automatic) : Answer;
 
     /// <exception cref="JsonException">Not an answer.</exception>
     public static Answer Parse(string line) => ApiJson.Read(line, AnswerJson.Lines.Answer);

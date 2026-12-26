@@ -44,6 +44,8 @@ sealed class WindowsDesktop : IDesktop, IDisposable
     /// <summary>A name can't contain a quote on Windows, so it stays one argument whatever the other device has called it.</summary>
     public void ShowInFolder(string path) => Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
 
+    public void OpenPage(Uri page) => Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
+
     static void Start(ProcessStartInfo p)
     {
         try { using var _ = Process.Start(p); }

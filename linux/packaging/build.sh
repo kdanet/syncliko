@@ -8,11 +8,14 @@ TARGET="${CARGO_TARGET_DIR:-$(cd .. && pwd)/target}" # nfpm finds nothing throug
 export BIN="$TARGET/release"
 OUT="$(cd ../.. && pwd)/dist/linux"; mkdir -p "$OUT"
 (cd .. && cargo build --release -p syncliko -p syncliko-window)
-for f in deb rpm archlinux; do nfpm package -f nfpm.yaml -p "$f" -t "$OUT"; done
+# Names without a version, so that a link to the latest release always works.
+nfpm package -f nfpm.yaml -p deb -t "$OUT/syncliko-linux-$ARCH.deb"
+nfpm package -f nfpm.yaml -p rpm -t "$OUT/syncliko-linux-$ARCH.rpm"
+nfpm package -f nfpm.yaml -p archlinux -t "$OUT/syncliko-linux-$ARCH.pkg.tar.zst"
 # A static binary for servers, if the target is installed.
 T="$(uname -m)-unknown-linux-musl"
 if rustc --print target-libdir --target "$T" 2>/dev/null | xargs ls >/dev/null 2>&1; then
   (cd .. && cargo build --release -p syncliko --target "$T")
-  tar -C "$TARGET/$T/release" -czf "$OUT/syncliko-$VERSION-linux-$ARCH.tar.gz" syncliko
+  tar -C "$TARGET/$T/release" -czf "$OUT/syncliko-linux-$ARCH.tar.gz" syncliko
 fi
 ls -l "$OUT"

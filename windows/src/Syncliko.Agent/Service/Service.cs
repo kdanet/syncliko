@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Syncliko.Network;
@@ -65,7 +66,7 @@ sealed class Service : IAsyncDisposable
         catch { identity?.Dispose(); await pipe.DisposeAsync().ConfigureAwait(false); throw; }
     }
 
-    public static string Version { get; } = typeof(Service).Assembly.GetName().Version!.ToString(3);
+    public static string Version { get; } = typeof(Service).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
 
     async Task Accept(NamedPipeServerStream pipe)
     {

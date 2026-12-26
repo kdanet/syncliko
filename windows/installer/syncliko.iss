@@ -28,7 +28,9 @@ AppVersion={#Version}
 AppVerName=Syncliko {#Version}
 AppPublisher=Danil Kuksenok
 AppPublisherURL=https://kdanet.github.io/syncliko/
-VersionInfoVersion={#Version}
+; Only numbers here: 0.7.0 of 0.7.0-beta.1.
+VersionInfoVersion={#Pos("-", Version) ? Copy(Version, 1, Pos("-", Version) - 1) : Version}
+VersionInfoTextVersion={#Version}
 ; Windows 11: older ones have no TLS 1.3.
 MinVersion=10.0.22000
 ArchitecturesAllowed={#System}
@@ -191,6 +193,7 @@ begin
     begin
       RegDeleteValue(HKU, Users[I] + '\{#RunKey}', 'Syncliko');
       RegDeleteValue(HKU, Users[I] + '\{#ApprovedKey}', 'Syncliko');
+      RegDeleteKeyIncludingSubkeys(HKU, Users[I] + '\Software\Syncliko');
       RegDeleteKeyIncludingSubkeys(HKU, Users[I] + '\Software\Classes\AppUserModelId\{#UserModelId}.Agent');
       RegDeleteKeyIncludingSubkeys(HKU, Users[I] + '\Software\Classes\CLSID\{{#Activator}}');
     end;

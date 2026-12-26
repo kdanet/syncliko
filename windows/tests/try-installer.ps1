@@ -104,6 +104,10 @@ Check ((Rules) -eq 2) 'the firewall lets it through'
 Check ([Environment]::GetEnvironmentVariable('Path', 'Machine') -like "*$program*") 'its folder is on the PATH'
 & $syncliko status; Check ($LASTEXITCODE -eq 0) 'the service answers'
 & $syncliko devices; Check ($LASTEXITCODE -eq 0) 'it lists the devices'
+# GitHub may refuse: all machines of CI together have few questions free.
+& $syncliko updates; Check ($LASTEXITCODE -in 0, 5) 'it looks for updates'
+Check ((& $syncliko updates --automatic off --json) -match '"automatic":false') 'which can be switched off'
+& $syncliko updates --automatic on
 
 Set-Clipboard 'Привет 👋 from a program'
 Check (Wait-For { (& $syncliko paste) -like '*from a program' }) 'a copy in a program reaches the command line'
@@ -149,6 +153,9 @@ Check (Open-Window) 'the window opens with a device'
 Take-Picture '4-devices'
 Press 'Settings'
 Take-Picture '5-settings'
+Press 'Check now'
+Check (Wait-For { (Find-Control 'This is the newest version.') -or (Find-Control "GitHub couldn’t be reached.") }) 'looking for updates comes to an end'
+Take-Picture '5-settings-checked'
 Check $script:window.Responding 'the window answers'
 Set-ItemProperty $theme AppsUseLightTheme 0 -Type DWord
 $env:SYNCLIKO_LANGUAGE = 'ru'
@@ -183,6 +190,7 @@ Check (Wait-For { -not (Test-Path $syncliko) } 60) 'uninstalling removes the pro
 Check (-not (Running)) 'and stops the agent'
 Check (-not (Get-ItemProperty $run).Syncliko) 'nothing starts with Windows any more'
 Check ((Rules) -eq 0) 'the firewall forgets it'
+Check (-not (Test-Path HKCU:\Software\Syncliko)) 'and so does the registry'
 Check ([Environment]::GetEnvironmentVariable('Path', 'Machine') -notlike "*$program*") 'the PATH is as before'
 
 # What Windows wrote down about crashes, if there were any.

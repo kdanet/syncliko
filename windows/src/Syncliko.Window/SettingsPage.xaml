@@ -30,12 +30,30 @@
                 <Button Grid.Column="1" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.StartOverBody}" AutomationProperties.Name="{x:Bind c:Texts.StartOver}" Click="{x:Bind Model.StartOver}" Content="{x:Bind c:Texts.StartOverMenu}" IsEnabled="{x:Bind Main.IsRunning, Mode=OneWay}" />
             </Grid>
 
+            <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.UpdatesTitle}" />
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.UpdatesAutomatic}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.UpdatesNote}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" MinWidth="0" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.UpdatesNote}" AutomationProperties.Name="{x:Bind c:Texts.UpdatesAutomatic}" IsOn="{x:Bind Model.ChecksForUpdates, Mode=TwoWay}" OffContent="" OnContent="" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Model.Version}" TextWrapping="Wrap" />
+                    <TextBlock AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" Text="{x:Bind Model.UpdateState, Mode=OneWay}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                    <Button Click="{x:Bind Model.CheckNow}" Content="{x:Bind c:Texts.CheckNow}" IsEnabled="{x:Bind Model.CanCheck, Mode=OneWay}" />
+                    <Button Click="{x:Bind Model.Download}" Content="{x:Bind c:Texts.Download}" Style="{StaticResource AccentButtonStyle}" Visibility="{x:Bind Model.HasUpdate, Mode=OneWay}" />
+                </StackPanel>
+            </Grid>
+
             <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.About}" />
             <Grid ColumnDefinitions="Auto,*,Auto" Style="{StaticResource Card}">
                 <Image Width="32" Height="32" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Source="ms-appx:///Assets/Syncliko.png" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind c:Texts.AppName}" />
-                    <TextBlock IsTextSelectionEnabled="True" Style="{StaticResource Note}" Text="{x:Bind Model.Version}" />
                     <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.License}" />
                 </StackPanel>
                 <HyperlinkButton Grid.Column="2" VerticalAlignment="Center" Content="{x:Bind c:Texts.Website}" NavigateUri="https://kdanet.github.io/syncliko/" />

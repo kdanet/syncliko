@@ -11,5 +11,9 @@ public sealed partial class SettingsPage : Page
 
     public SettingsPage() => InitializeComponent();
 
-    protected override void OnNavigatedTo(NavigationEventArgs e) => (Main, Model) = (((MainWindow)e.Parameter).Main, ((MainWindow)e.Parameter).Settings);
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        (Main, Model) = (((MainWindow)e.Parameter).Main, ((MainWindow)e.Parameter).Settings);
+        Model.Refresh();
+    }
 }

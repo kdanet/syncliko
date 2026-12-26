@@ -9,7 +9,7 @@ use syncliko_desktop::board::{Echo, Verdict, put_of};
 use syncliko_desktop::{Board, notify::Notifier, tray};
 use tokio::sync::mpsc;
 
-enum Button { Clip(Box<ClipInfo>), Give(String), File(String), Open(std::path::PathBuf) }
+enum Button { Clip(Box<ClipInfo>), Give(String), File(String), Open(std::path::PathBuf), Page(String) }
 
 fn russian() -> bool { ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty())).is_some_and(|l| l.starts_with("ru")) }
 fn t(en: &str, ru: &str) -> String { if russian() { ru.into() } else { en.into() } }
@@ -29,6 +29,9 @@ pub async fn run(paths: &Paths) -> Result<()> {
     let (on_icon, mut icon_pressed) = mpsc::unbounded_channel();
     let icon = tray::open(tray::Words { open: t("Open Syncliko", "Открыть Syncliko"), pause: t("Pause", "Приостановить"), nobody: t("No device connected", "Нет подключённых устройств"), connected: t("Connected", "Подключено") }, on_icon).await;
     let (mut echo, mut waiting) = (Echo::default(), HashMap::<u32, Button>::new());
+    let (found, mut newer) = mpsc::unbounded_channel();
+    // Not in a second instance.
+    if std::env::var_os("SYNCLIKO_HOME").is_none() { tokio::spawn(crate::updates::watch(paths.state.clone(), found)); }
     let mut quiet = false;
     loop {
         let (Ok(mut events), Ok(mut commands)) = (Client::open(paths, false).await, Client::open(paths, false).await) else {
@@ -73,6 +76,10 @@ pub async fn run(paths: &Paths) -> Result<()> {
                 Verdict::Echo => {}
                 Verdict::Storm => { say(t("Automatic sending is off for a minute", "Автоотправка выключена на минуту"), t("Another program keeps bringing back the same copy. It may be a remote desktop or a virtual machine that shares its clipboard.", "Другая программа раз за разом возвращает ту же копию. Возможно, это удалённый рабочий стол или виртуальная машина с общим буфером."), &[], false).await; }
             },
+            Some(v) = newer.recv() => {
+                let id = say(t(&format!("Syncliko {v} is out"), &format!("Вышел Syncliko {v}")), t("Download it and install it over this one. Your devices stay paired.", "Скачайте и установите поверх этой версии. Сопрягать устройства заново не нужно."), &[("open", &t("Open the page", "Открыть страницу"))], false).await;
+                waiting.insert(id, Button::Page(crate::updates::page(&v)));
+            }
             Some(p) = icon_pressed.recv() => match p {
                 tray::Pressed::Open => launch(&mut std::process::Command::new("syncliko-window")),
                 tray::Pressed::Pause(on) => { let _ = commands.ask(Request::Pause { on }).await; }
@@ -82,6 +89,7 @@ pub async fn run(paths: &Paths) -> Result<()> {
                 Some(Button::Give(k)) => { let _ = commands.ask(Request::Give { key: k, yes: key == "give" }).await; }
                 Some(Button::File(f)) => { let _ = commands.ask(if key == "yes" { Request::AllowFile { id: f } } else { Request::CancelFile { id: f } }).await; }
                 Some(Button::Open(p)) => show_in_folder(&p),
+                Some(Button::Page(p)) => launch(std::process::Command::new("xdg-open").arg(p)),
                 _ => {}
             },
         } } }.await;

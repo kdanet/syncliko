@@ -21,6 +21,8 @@ abstract record Command
     public sealed record Pause : Command;
     public sealed record Resume : Command;
     public sealed record Run(bool Headless, int? Port, string? Name, bool NoDiscovery) : Command;
+    /// <summary>Null: look now. Otherwise whether to look once a day.</summary>
+    public sealed record Updates(bool? Automatic) : Command;
     /// <summary>`install`, `remove` or `stop`.</summary>
     public sealed record Manage(string What) : Command;
     /// <summary>Print this and stop. With `IsError` somebody mistyped.</summary>
@@ -71,6 +73,8 @@ static class Arguments
                        --headless      without icon and clipboard, as a limited device
                        --port <port>   --name <name>
                        --no-discovery  neither announce this device on the local network nor look for others
+          updates    Look for a newer Syncliko on GitHub
+                       --automatic on|off  whether to look once a day
           service    install: start the service now and with Windows; remove: don't;
                        stop: only until the next start
 
@@ -113,6 +117,7 @@ static class Arguments
             "pause" => new Command.Pause(),
             "resume" => new Command.Resume(),
             "run" => Run(a),
+            "updates" => new Command.Updates(a.Value("--automatic") switch { null => null, "on" => true, "off" => false, _ => throw new Mistake("--automatic is `on` or `off`") }),
             "service" => a.Word() is { } what and ("install" or "remove" or "stop") ? new Command.Manage(what) : throw new Mistake("service needs `install`, `remove` or `stop`"),
             "help" => new Command.Print(Help),
             _ => throw new Mistake($"unknown command {name}"),
@@ -153,7 +158,7 @@ static class Arguments
     sealed class Reader
     {
         readonly List<string> _options = [], _words = [];
-        static readonly string[] WithValue = ["--to", "--type", "--port", "--name"];
+        static readonly string[] WithValue = ["--to", "--type", "--port", "--name", "--automatic"];
 
         public bool Json { get; }
         public IReadOnlyList<string> Rest => _options;

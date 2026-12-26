@@ -2,6 +2,7 @@
 
 mod pairing;
 mod service;
+mod updates;
 mod words;
 
 use adw::prelude::*;
@@ -42,6 +43,7 @@ impl Main {
         let menu = gio::Menu::new();
         menu.append(Some(t("Leave the network…", "Выйти из сети…")), Some("win.leave"));
         menu.append(Some(t("Start a new network…", "Начать сеть заново…")), Some("win.restart"));
+        menu.append(Some(t("Updates…", "Обновления…")), Some("win.updates"));
         menu.append(Some(t("About Syncliko", "О Syncliko")), Some("win.about"));
         let more = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text(t("Menu", "Меню")).menu_model(&menu).primary(true).build();
         let bar = adw::HeaderBar::new();
@@ -60,10 +62,11 @@ impl Main {
         me.pause.connect_clicked(glib::clone!(#[strong] me, move |b| me.tell(json!({"do": "pause", "on": b.is_active()}))));
         me.action("leave", |me| me.confirm(t("Leave the network?", "Выйти из сети?"), t("This device stops sharing the clipboard. To come back it has to be paired again.", "Общий буфер на этом устройстве выключится. Чтобы вернуться, его нужно сопрячь заново."), t("Leave", "Выйти"), json!({"do": "leave"})));
         me.action("restart", |me| me.confirm(t("Start a new network?", "Начать сеть заново?"), t("All other devices have to be paired again. Do this if somebody else controls one of them.", "Остальные устройства придётся сопрячь заново. Это нужно, если одним из них распоряжается кто-то другой."), t("Start Over", "Начать заново"), json!({"do": "startOver"})));
+        me.action("updates", |me| updates::open(&me.window));
         me.action("about", |me| adw::AboutDialog::builder().application_name("Syncliko").application_icon(ID).version(env!("CARGO_PKG_VERSION")).developer_name("Danil Kuksenok").license_type(gtk::License::MitX11).website("https://kdanet.github.io/syncliko/").build().present(Some(&me.window)));
         me.window.present();
         #[cfg(debug_assertions)]
-        if std::env::var_os("SYNCLIKO_SHOW").is_some() { pairing::open(&me.window) }
+        match std::env::var("SYNCLIKO_SHOW").as_deref() { Ok("updates") => updates::open(&me.window), Ok(_) => pairing::open(&me.window), _ => {} }
         glib::spawn_future_local(me.clone().follow());
         me
     }

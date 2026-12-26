@@ -2,7 +2,8 @@
 # Builds a complete Syncliko release into dist/release/:
 #   Syncliko.apk   Android, signed with the release key (~/.config/syncliko, password in the Keychain)
 #   Syncliko.dmg   macOS, Developer ID–signed, notarized and stapled (app and disk image)
-#   SHA256SUMS     checksums of both
+#   Syncliko-*.exe, syncliko-linux-*  Windows and Linux, as GitHub Actions built them from this commit (scripts/clients.sh)
+#   SHA256SUMS     checksums of all
 #   notes.md       the CHANGELOG.md section for this version plus verification details
 # The asset names never change, so https://github.com/kdanet/syncliko/releases/latest/download/<name>
 # always serves the newest build (the site links there), and Obtainium finds one APK per release.
@@ -21,7 +22,9 @@ PUBLISH=0
 VERSION=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' android/app/build.gradle.kts)
 MAC_VERSION=$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"/\1/p' mac/project.yml)
 [[ -n "$VERSION" && "$VERSION" == "$MAC_VERSION" ]] || die "versions differ: Android $VERSION, Mac $MAC_VERSION"
-grep -q "^## $VERSION" CHANGELOG.md || die "CHANGELOG.md has no '## $VERSION' section"
+[[ "$VERSION" == "$(sed -n 's/^version = "\(.*\)"/\1/p' linux/Cargo.toml)" ]] || die "linux/Cargo.toml has another version"
+[[ "$VERSION" == "$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' windows/Directory.Build.props)" ]] || die "windows/Directory.Build.props has another version"
+grep -q "^## $VERSION " CHANGELOG.md || die "CHANGELOG.md has no '## $VERSION' section"
 grep -q "v$VERSION" site/index.html || die "site/index.html doesn't mention v$VERSION"
 if (( PUBLISH )); then
   [[ -z "$(git status --porcelain)" ]] || die "commit or stash your changes first"
@@ -31,6 +34,9 @@ fi
 OUT=dist/release
 rm -rf "$OUT"
 mkdir -p "$OUT"
+
+step "Linux and Windows $VERSION"
+CLIENTS=($(scripts/clients.sh "$OUT"))
 
 step "Android $VERSION"
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
@@ -61,12 +67,14 @@ mac/notarize.sh "$DMG"
 cp "$DMG" "$OUT/Syncliko.dmg"
 
 step "Checksums and notes"
-(cd "$OUT" && shasum -a 256 Syncliko.apk Syncliko.dmg > SHA256SUMS)
+(cd "$OUT" && shasum -a 256 Syncliko.apk Syncliko.dmg $CLIENTS > SHA256SUMS)
 {
-  awk -v v="## $VERSION" '$0 ~ "^"v {on=1; next} on && /^## / {exit} on' CHANGELOG.md
+  awk -v v="## $VERSION " 'index($0, v) == 1 {on=1; next} on && /^## / {exit} on' CHANGELOG.md
   print -- "\n### Install\n"
   print -- "- **Mac** (macOS 26+, Apple silicon): open \`Syncliko.dmg\` and drag Syncliko to Applications. Signed with a Developer ID and notarized by Apple."
   print -- "- **Android** (12+): install \`Syncliko.apk\`. To get updates automatically, add https://github.com/kdanet/syncliko to [Obtainium](https://obtainium.imranr.dev)."
+  print -- "- **Windows 11**: run \`Syncliko-x64.exe\`, or \`Syncliko-arm64.exe\` on a PC with an Arm processor."
+  print -- "- **Linux**: \`syncliko-linux-amd64.deb\` for Debian and Ubuntu (24.04+), \`.rpm\` for Fedora, \`.pkg.tar.zst\` for Arch, \`.tar.gz\` for servers. The same with \`arm64\`."
   print -- "\n### Verify\n"
   print -- "APK signing certificate SHA-256: \`$(echo $CERT | sed 's/../&:/g; s/:$//' | tr a-f A-F)\`\n"
   print '```'; cat "$OUT/SHA256SUMS"; print '```'
@@ -77,7 +85,7 @@ if (( PUBLISH )); then
   step "Publishing v$VERSION"
   git tag -a "v$VERSION" -m "Syncliko $VERSION"
   git push origin HEAD:main "v$VERSION"
-  gh release create "v$VERSION" "$OUT/Syncliko.apk" "$OUT/Syncliko.dmg" "$OUT/SHA256SUMS" \
+  gh release create "v$VERSION" "$OUT/Syncliko.apk" "$OUT/Syncliko.dmg" "$OUT/"${^CLIENTS} "$OUT/SHA256SUMS" \
     --title "Syncliko $VERSION" --notes-file "$OUT/notes.md" --verify-tag
   scripts/deploy-site.sh
 else

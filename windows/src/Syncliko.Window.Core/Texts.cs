@@ -155,6 +155,16 @@ public static partial class Texts
     public static string StartOverTitle => T("Start a new network?", "Начать сеть заново?");
     public static string StartOverBody => T("All other devices have to be paired again. Do this if somebody else controls one of them.", "Остальные устройства придётся сопрячь заново. Это нужно, если одним из них распоряжается кто-то другой.");
     public static string StartOverButton => T("Start over", "Начать заново");
+    public static string UpdatesTitle => T("Updates", "Обновления");
+    public static string UpdatesAutomatic => T("Check for updates automatically", "Проверять обновления автоматически");
+    public static string UpdatesNote => T("Once a day, on GitHub. It learns only which version asks.", "Раз в день на GitHub. Он узнаёт только, какая версия спрашивает.");
+    public static string CheckNow => T("Check now", "Проверить");
+    public static string Checking => T("Checking…", "Проверяем…");
+    public static string Download => T("Download…", "Скачать…");
+    public static string Newer(string v) => T($"Version {v} is available", $"Доступна версия {v}");
+    public static string UpToDate => T("This is the newest version.", "Это самая новая версия.");
+    public static string NotChecked => T("Not checked yet.", "Ещё не проверяли.");
+    public static string CheckFailed => T("GitHub couldn’t be reached.", "Не удалось связаться с GitHub.");
     public static string About => T("About", "О программе");
     public static string Version(string v) => T($"Version {v}", $"Версия {v}");
     public static string License => T("© 2026 Danil Kuksenok. Free software under the MIT licence.", "© 2026 Danil Kuksenok. Свободная программа, лицензия MIT.");

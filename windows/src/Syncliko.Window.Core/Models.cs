@@ -16,6 +16,8 @@ public interface IUi
     /// <summary>Windows Hello or the PIN. True, too, on a computer without them.</summary>
     Task<bool> Verify(string reason);
     void ShowInFolder(string path);
+    /// <summary>In the browser.</summary>
+    void OpenPage(Uri page);
     /// <summary>Copies a text that no clipboard list may keep and no other device may get.</summary>
     void CopySecret(string text);
 }

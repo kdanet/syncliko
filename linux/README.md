@@ -17,7 +17,7 @@ its command line, and the window.
 cargo build --release                       # the command line; Rust 1.90 or newer
 cargo build --release -p syncliko-window    # the window: needs the headers of GTK 4.14 and libadwaita 1.5
 cargo test
-packaging/build.sh 0.6.0                    # .deb, .rpm, Arch package and archive in dist/linux; needs nfpm
+packaging/build.sh 0.7.0-beta.1                    # .deb, .rpm, Arch package and archive in dist/linux; needs nfpm
 ```
 
 ## Use

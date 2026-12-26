@@ -26,7 +26,6 @@ jobs:
       - run: dotnet build windows/src/Syncliko.Window -c Release
 
   installer:
-    needs: test
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:

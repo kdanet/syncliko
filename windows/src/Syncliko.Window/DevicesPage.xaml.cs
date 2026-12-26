@@ -54,6 +54,6 @@ public sealed partial class DevicesPage : Page
         catch (COMException x) { Main.Say(x.Message, error: true); return; } // out of an archive, for example
         finally { wait.Complete(); }
         if (items.Any(i => i.IsOfType(StorageItemTypes.Folder))) Main.Say(Texts.NoFolders);
-        await Main.Send(Row(sender), [.. items.OfType<StorageFile>().Select(f => f.Path).Where(p => p.Length > 0)]);
+        await Main.Send(Row(sender), items.OfType<StorageFile>().Select(f => f.Path).Where(p => p.Length > 0).ToArray());
     }
 }

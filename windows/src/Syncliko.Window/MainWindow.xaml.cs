@@ -159,7 +159,7 @@ public sealed partial class MainWindow : Window, IUi
         {
             var picker = new FileOpenPicker(AppWindow.Id) { CommitButtonText = Texts.SendTo(device) };
             picker.FileTypeFilter.Add("*");
-            return [.. (await picker.PickMultipleFilesAsync()).Select(f => f.Path)];
+            return (await picker.PickMultipleFilesAsync()).Select(f => f.Path).ToArray();
         }
         catch (COMException e) { Main.Say(e.Message, error: true); return []; }
     }

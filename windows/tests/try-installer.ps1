@@ -6,8 +6,9 @@ It changes the clipboard and the settings of the machine: only for CI or a virtu
 param([Parameter(Mandatory)] $Installer, [Parameter(Mandatory)] $Version, [Parameter(Mandatory)] $Pictures)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+[Console]::OutputEncoding = [Text.Encoding]::UTF8 # what syncliko writes into a pipe
 if (-not $env:CI -and -not $env:SYNCLIKO_DESKTOP) { throw 'This changes the clipboard and the settings of this computer. Set SYNCLIKO_DESKTOP=1 if that is fine.' }
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $program = "$env:ProgramFiles\Syncliko"
 $syncliko = "$program\syncliko.exe"
@@ -45,6 +46,49 @@ function Install {
 function Running { @(Get-Process syncliko -ErrorAction SilentlyContinue).Count -gt 0 }
 function Rules { (netsh advfirewall firewall show rule name=all verbose | Select-String -SimpleMatch $syncliko | Measure-Object).Count }
 
+# The window
+
+function Open-Window($argument) {
+    Get-Process SynclikoWindow -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 1
+    $script:window = if ($argument) { Start-Process "$program\SynclikoWindow.exe" $argument -PassThru } else { Start-Process "$program\SynclikoWindow.exe" -PassThru }
+    $opened = Wait-For { $script:window.Refresh(); $script:window.MainWindowHandle -ne 0 } 40
+    Start-Sleep 3
+    return $opened
+}
+function Find-Control($name) {
+    $by = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+    $all = [System.Windows.Automation.AutomationElement]::FromHandle($script:window.MainWindowHandle).FindAll([System.Windows.Automation.TreeScope]::Descendants, $by)
+    return $all | Where-Object { $_.Current.IsControlElement -and -not $_.Current.IsOffscreen } | Select-Object -First 1
+}
+# What a screen reader would press. So this also shows that the controls have names.
+function Press($name) {
+    $null = Wait-For { Find-Control $name } 10
+    $it = Find-Control $name
+    Check ($null -ne $it) "there is “$name” to press"
+    if ($it) { $it.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 }
+}
+
+# A second device: the same program with a folder, a key and a pipe of its own.
+
+$other = Join-Path ([IO.Path]::GetTempPath()) 'syncliko-other'
+function As-Other([scriptblock] $what) {
+    $env:SYNCLIKO_HOME = $other; $env:SYNCLIKO_RECEIVED = "$other-received"
+    try { & $what } finally { $env:SYNCLIKO_HOME = $null; $env:SYNCLIKO_RECEIVED = $null }
+}
+function Start-Other { As-Other { Start-Process $syncliko 'run', '--headless', '--name', 'Notebook' -WindowStyle Hidden } }
+# Answers from a file, since this has no keyboard.
+function Talk($name, $arguments, $answers) {
+    Set-Content "$Pictures\$name.in" $answers
+    Start-Process $syncliko $arguments -RedirectStandardInput "$Pictures\$name.in" -RedirectStandardOutput "$Pictures\$name.out" -RedirectStandardError "$Pictures\$name.err" -WindowStyle Hidden -PassThru
+}
+function Digits($name) { if ((Get-Content "$Pictures\$name.err" -Raw) -match 'same code\?\s+([\d ]+\d)') { $Matches[1] } }
+
+# A machine of CI still asks its first questions over the whole screen.
+if ($env:CI) {
+    Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host "On $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version), $env:PROCESSOR_ARCHITECTURE"
 
 Install
@@ -56,30 +100,70 @@ Check ([Environment]::GetEnvironmentVariable('Path', 'Machine') -like "*$program
 & $syncliko status; Check ($LASTEXITCODE -eq 0) 'the service answers'
 & $syncliko devices; Check ($LASTEXITCODE -eq 0) 'it lists the devices'
 
-# The clipboard, both ways.
-'from the command line' | & $syncliko copy
-Check (Wait-For { (Get-Clipboard -Raw) -like 'from the command line*' }) 'a copy on the command line is on the clipboard'
 Set-Clipboard 'Привет 👋 from a program'
 Check (Wait-For { (& $syncliko paste) -like '*from a program' }) 'a copy in a program reaches the command line'
 
-# The window.
-$window = Start-Process "$program\SynclikoWindow.exe" -PassThru
-Check (Wait-For { $window.Refresh(); $window.MainWindowHandle -ne 0 } 40) 'the window opens'
-Start-Sleep 5
-Take-Picture 'devices'
+Check (Open-Window) 'the window opens'
+Take-Picture '1-empty'
 Start-Process "$program\SynclikoWindow.exe" add
-Start-Sleep 5
-Take-Picture 'add'
-$window.Refresh()
-Check (-not $window.HasExited) 'the window stays open'
+Start-Sleep 3
+Take-Picture '2-add'
 Check (@(Get-Process SynclikoWindow -ErrorAction SilentlyContinue).Count -eq 1) 'a second start brings the first window forward'
-Check $window.Responding 'the window answers'
+Press 'A phone, or by invite'
+Take-Picture '3-code'
+Get-Process SynclikoWindow | Stop-Process -Force # which gives up the pairing
+
+# Pairing
+New-Item -ItemType Directory -Force "$other-received" | Out-Null
+Start-Other
+Check (Wait-For { As-Other { & $syncliko status *> $null; $LASTEXITCODE -eq 0 } }) 'a second device runs next to it'
+$pair = Talk 'pair' @('pair', '--full') 'y'
+$null = Wait-For { (Get-Content "$Pictures\pair.out" -Raw -ErrorAction SilentlyContinue) -match 'syncliko://' }
+$invite = (Get-Content "$Pictures\pair.out" -Raw).Trim()
+$join = As-Other { Talk 'join' @('join') @($invite, 'y') }
+Check ((Wait-For { $pair.HasExited -and $join.HasExited } 30)) 'pairing comes to an end'
+Get-Content "$Pictures\pair.err", "$Pictures\join.err" | Write-Host
+Check ((Digits 'pair') -and (Digits 'pair') -eq (Digits 'join')) 'both show the same digits'
+Check (Wait-For { (& $syncliko devices) -match 'Notebook.*connected' }) 'they are connected'
+
+# Between the two
+Set-Clipboard 'Привет, Notebook 👋'
+Check (Wait-For { (As-Other { & $syncliko paste }) -like 'Привет, Notebook*' }) 'a copy goes to the other device'
+As-Other { 'from the other device' | & $syncliko copy }
+Check (Wait-For { (Get-Clipboard -Raw) -like 'from the other device*' }) 'a copy from there is on the clipboard here'
+$file = "$Pictures\file.bin"
+[IO.File]::WriteAllBytes($file, [Security.Cryptography.RandomNumberGenerator]::GetBytes(5MB))
+& $syncliko send $file --to Notebook
+Check (Wait-For { (Test-Path "$other-received\file.bin") -and (Get-FileHash "$other-received\file.bin").Hash -eq (Get-FileHash $file).Hash }) 'a file arrives whole'
+Remove-Item $file
+
+# The window with something in it, light and dark, English and Russian
+$theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+Check (Open-Window) 'the window opens with a device'
+Take-Picture '4-devices'
+Press 'Settings'
+Take-Picture '5-settings'
+Check $script:window.Responding 'the window answers'
+Set-ItemProperty $theme AppsUseLightTheme 0 -Type DWord
+$env:SYNCLIKO_LANGUAGE = 'ru'
+$null = Open-Window
+Take-Picture '6-devices-ru'
+Press 'Настройки'
+Take-Picture '7-settings-ru'
+$null = Open-Window 'add'
+Take-Picture '8-add-ru'
+$env:SYNCLIKO_LANGUAGE = $null
+Set-ItemProperty $theme AppsUseLightTheme 1 -Type DWord
+$script:window.Refresh()
+Check (-not $script:window.HasExited) 'the window stays open'
 
 # An update over a running Syncliko.
-$key = & $syncliko --json devices
 Install
 Check (Wait-For { Running }) 'the agent runs after an update'
-Check ((& $syncliko --json devices) -eq $key) 'an update keeps the network'
+Check (Wait-For { (& $syncliko devices) -match 'Notebook' }) 'an update keeps the network'
+Start-Other # the installer has closed that one, too
+Check (Wait-For { (& $syncliko devices) -match 'Notebook.*connected' } 60) 'and the devices find each other again'
+As-Other { & $syncliko service stop }
 Check ((Rules) -eq 2) 'an update leaves no second rule in the firewall'
 
 & $syncliko service stop

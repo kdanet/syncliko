@@ -6,7 +6,8 @@ namespace Syncliko.Client;
 /// <summary>All words of the window, English and Russian. The language is that of Windows.</summary>
 public static partial class Texts
 {
-    public static bool Russian { get; internal set; } = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
+    /// <remarks>SYNCLIKO_LANGUAGE is for tests.</remarks>
+    public static bool Russian { get; internal set; } = (Environment.GetEnvironmentVariable("SYNCLIKO_LANGUAGE") is { Length: > 0 } l ? l : CultureInfo.CurrentUICulture.TwoLetterISOLanguageName) == "ru";
 
     static string T(string en, string ru) => Russian ? ru : en;
 

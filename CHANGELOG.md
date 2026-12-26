@@ -4,6 +4,16 @@ Each release on [GitHub Releases](https://github.com/kdanet/syncliko/releases) c
 `Syncliko.apk` (Android) and `SHA256SUMS`. `scripts/release.sh` takes the release notes from the matching section
 below.
 
+## 0.7.0 — unreleased
+
+**Mac**
+
+- Quick paste works like ⌘Tab: keep ⌃⌥ down and press V again to go down the list, and let go to paste.
+- The quick paste panel shows a clip in full next to the list, the text with its lines or the picture. ⌘Y or the button in the
+  search field turns the preview on and off.
+- In the panel, ⌘P pins the selected clip, ⌘⌫ deletes it (⌘Z brings it back), and ⌥↩ copies it without pasting.
+- Search finds words anywhere in a long text, not only near its beginning, and shows what is around them.
+
 ## 0.6.1 — unreleased
 
 **Mac**

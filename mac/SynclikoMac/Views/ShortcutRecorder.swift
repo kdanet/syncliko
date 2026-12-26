@@ -22,11 +22,16 @@ struct QuickPasteSection: View {
         } header: {
             Text("Quick paste")
         } footer: {
-            Text(quickPaste.mayPaste
-                 ? "Shows Recent over any app. Pick a clip, and it’s pasted where you’re typing."
-                 : "Shows Recent over any app. Pick a clip, then press ⌘V to paste it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(quickPaste.mayPaste
+                     ? "Shows Recent over any app. Pick a clip, and it’s pasted where you’re typing."
+                     : "Shows Recent over any app. Pick a clip, then press ⌘V to paste it.")
+                if let shortcut = quickPaste.shortcut, !shortcut.modifiers.isEmpty {
+                    Text("Keep \(KeyShortcut.symbols(shortcut.modifiers)) down and press \(shortcut.keyLabel) again to go down the list. Let go to pick.")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .onAppear { quickPaste.refreshPermission() }
         // Back from System Settings.

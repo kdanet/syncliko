@@ -30,6 +30,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
+      fail-fast: false
       matrix:
         arch: [x64, arm64]
     env:
@@ -103,3 +104,31 @@ jobs:
           name: Syncliko-${{ matrix.arch }}
           path: windows/out/Syncliko-${{ matrix.arch }}.exe*
           if-no-files-found: error
+
+  # The installer on a Windows of its own: installed, opened, updated and removed. The pictures show what the window looks like.
+  try:
+    needs: installer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-latest }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Syncliko-${{ matrix.arch }}
+          path: installer
+      - name: Install, use, update, uninstall
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content windows/Directory.Build.props)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          windows/tests/try-installer.ps1 -Installer "$PWD\installer\Syncliko-${{ matrix.arch }}.exe" -Version $version -Pictures "$PWD\pictures"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures-${{ matrix.arch }}
+          path: pictures

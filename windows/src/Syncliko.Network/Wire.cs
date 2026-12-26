@@ -153,7 +153,11 @@ sealed class Wire
             await _secured.Stream.ShutdownAsync().WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
             _secured.Socket.Shutdown(SocketShutdown.Send);
             _said.TrySetResult();
-            await reading.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            using var moment = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await reading.WaitAsync(moment.Token).ConfigureAwait(false);
+            // On Windows TLS reads nothing any more once we have said goodbye, so what still comes is taken from the socket itself.
+            var rest = new byte[16 * 1024];
+            while (await _secured.Socket.ReceiveAsync(rest, SocketFlags.None, moment.Token).ConfigureAwait(false) > 0) { }
         }
         catch (Exception e) when (IsBroken(e)) { }
         finally

@@ -125,7 +125,8 @@ public static class Crypto
             });
             return key.VerifyData(message, plain, HashAlgorithmName.SHA384, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
-        catch (CryptographicException) { return false; }
+        // The second is what Windows says about a point that isn't on the curve.
+        catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException) { return false; }
     }
 
     /// <summary>The two numbers of a DER signature side by side.</summary>

@@ -23,7 +23,10 @@ With `SYNCLIKO_REFERENCE=<linux/target/debug/syncliko>` the tests also run again
 clipboard of a PC in use unless `SYNCLIKO_DESKTOP=1` is set. `tools/xaml-on-linux/check.sh` compiles the window's XAML in a container.
 [`windows.yml`](../.github/workflows/windows.yml) does all of it, and signs if the certificate is among the repository's secrets.
 
+`tests/try-installer.ps1` installs Syncliko, uses it, takes pictures of the screen and uninstalls it again. It changes the clipboard and the settings
+of the machine, so it's for CI or a virtual machine.
+
 ## State
 
-Written and tested on Linux and partly under Wine. **Not yet run on Windows itself**: the window, notifications, Bonjour, sleep, the key in
-the system's key store, and the NativeAOT build are still to be checked there.
+Not released. The tests run on Windows Server and Windows 11 in CI. Nobody has worked with it on a real PC yet: Bonjour between computers, sleep and
+notifications are still to be checked there.

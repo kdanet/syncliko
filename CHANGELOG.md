@@ -11,7 +11,7 @@ below.
 - Search finds words anywhere in a long text, not only near its beginning, and shows what is around them. It ignores accents and finds
   devices by name, too.
 
-## 0.7.0-beta.1 — unreleased
+## 0.7.0-beta.1 — 2026-12-27
 
 The first beta for Linux and Windows. It works with phones and Macs that have 0.6.0; nothing changes for them.
 

@@ -23,7 +23,7 @@ FILES=($(scripts/clients.sh "$OUT"))
   print -- "- **Servers**: \`syncliko-linux-amd64.tar.gz\` has one program that runs on any Linux. \`syncliko join\` adds it to your devices."
   print -- "- Phone and Mac: Syncliko 0.6.0 from the [latest release](https://github.com/kdanet/syncliko/releases/latest)."
   print -- "\n### Verify\n"
-  print -- "Built by [GitHub Actions](https://github.com/kdanet/syncliko/actions) from the tagged commit.\n"
+  print -- "Built by [GitHub Actions](https://github.com/kdanet/syncliko/actions) from the code of this tag.\n"
   print '```'; cat "$OUT/SHA256SUMS"; print '```'
 } > "$OUT/notes.md"
 cat "$OUT/SHA256SUMS"

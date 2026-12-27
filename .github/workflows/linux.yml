@@ -3,8 +3,7 @@ name: Linux
 on:
   push:
     tags: ["v*"]
-    # Not released yet: the clients live on this branch until they are.
-    branches: [network-clients]
+    branches: [main]
   pull_request:
     paths: ["linux/**", "protocol/**", ".github/workflows/linux.yml"]
   workflow_dispatch:

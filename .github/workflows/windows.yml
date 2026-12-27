@@ -3,8 +3,7 @@ name: Windows
 on:
   push:
     tags: ["v*"]
-    # Not released yet: the clients live on this branch until they are.
-    branches: [network-clients]
+    branches: [main]
   pull_request:
     paths: ["windows/**", "protocol/**", ".github/workflows/windows.yml"]
   workflow_dispatch:

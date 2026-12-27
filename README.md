@@ -212,7 +212,7 @@ With ⌃⌥ kept down, every further V goes to the next clip, and letting go of 
 | ↑ ↓, ↩ | Select, paste |
 | ⌘1–⌘9 | Paste one of the first nine |
 | ⌥↩ | Copy without pasting |
-| ⌘P, ⌘⌫ | Pin, delete (⌘Z undoes that) |
+| ⌘P, ⌘⌫ | Pin, delete (⌘Z brings back all that were just deleted) |
 | ⌘Y | Preview on or off |
 
 Search looks through the first few hundred characters at once and through the rest of long texts in the background. Clips

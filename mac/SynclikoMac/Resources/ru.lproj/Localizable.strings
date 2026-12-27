@@ -155,6 +155,7 @@
 "Quick paste" = "Быстрая вставка";
 "Quick paste: press %@ in any app, pick a clip, and it’s pasted there" = "Быстрая вставка: нажмите %@ в любом приложении и выберите копию — она вставится туда";
 "Paste" = "Вставить";
+"Copy Without Pasting" = "Скопировать без вставки";
 "Copy Without Pasting (⌥↩)" = "Скопировать без вставки (⌥↩)";
 "Preview" = "Просмотр";
 "Preview (⌘Y)" = "Просмотр (⌘Y)";

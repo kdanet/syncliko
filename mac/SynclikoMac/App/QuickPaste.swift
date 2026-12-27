@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Observation
 import SwiftUI
 
@@ -62,6 +63,8 @@ final class QuickPaste {
     @ObservationIgnored private var keys = PanelKeys()
     /// How many clips there were when the panel opened; its height comes from that.
     @ObservationIgnored private var clips = 0
+    /// It opened over Spotlight or the like. That isn't the active app, so ⌘V would go to the one behind it.
+    @ObservationIgnored private var isOverFloatingApp = false
 
     /// After the shortcut opened the panel and as long as its ⌃⌥ stay down, it works like ⌘Tab.
     private enum Hold { case none, opened, cycling }
@@ -139,6 +142,19 @@ final class QuickPaste {
         }
     }
 
+    /// With the shortcut's modifiers down, Esc and Return mean nothing to the search field, or something else.
+    private func handle(_ event: NSEvent) -> Bool {
+        guard hold != .none else { return false }
+        switch Int(event.keyCode) {
+        // Whatever is in the search field: the hand is about to let go, and that would pick.
+        case kVK_Escape: _ = close()
+        // Picks on letting go: before that, ⌘V would come out as ⌃⌥⌘V.
+        case kVK_Return, kVK_ANSI_KeypadEnter: hold = .cycling
+        default: return false
+        }
+        return true
+    }
+
     private func endHold() {
         hold = .none
         holdTimer?.invalidate()
@@ -161,11 +177,14 @@ final class QuickPaste {
     func open() {
         guard let model, panel == nil else { return }
         notice?.close()
+        // Before the panel takes the keyboard.
+        isOverFloatingApp = !AppEnvironment.isUnderTest && NSWorkspace.shared.frontmostApplication.map(Pasting.isBehindAnother) == true
         model.refreshPasteboardAccess()
         clips = model.history.count
         keys = PanelKeys()
         let view = QuickPasteView(clips: clips, onPick: { [weak self] in self?.pick($0) }, onCopy: { [weak self] in self?.copy($0) }, keys: keys)
         let panel = FloatingPanel(view.environment(model), takesKeyboard: true)
+        panel.onKey = { [weak self] in self?.handle($0) ?? false }
         panel.onClose = { [weak self] in
             self?.panel = nil
             self?.endHold()
@@ -178,7 +197,7 @@ final class QuickPaste {
         model?.restore(item)
         panel?.close()
         // Syncliko didn't become the active app, so this is where the user was. (Unless that was Syncliko's own window.)
-        guard !AppEnvironment.isUnderTest, let app = NSWorkspace.shared.frontmostApplication, app != .current else {
+        guard !AppEnvironment.isUnderTest, let app = NSWorkspace.shared.frontmostApplication, app != .current, !isOverFloatingApp else {
             return showNotice(offersPasting: false)
         }
         guard Pasting.isAllowed(in: app) else { return showNotice(offersPasting: true) }
@@ -231,6 +250,8 @@ final class QuickPaste {
 /// user works in stays in front. Shown once; every opening makes a new one, so nothing is left from the last time.
 final class FloatingPanel: NSPanel {
     var onClose: () -> Void = {}
+    /// Gets every key before the content does; true if that was all.
+    var onKey: (NSEvent) -> Bool = { _ in false }
     private let takesKeyboard: Bool
     private var isClosed = false
 
@@ -302,6 +323,19 @@ final class FloatingPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { takesKeyboard }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        if onKey(event) { return }
+        // Esc is Esc, also with a key of the shortcut still down: ⌥⎋ would complete words, and ⌃⎋ do nothing.
+        super.sendEvent(Int(event.keyCode) == kVK_Escape ? Self.withoutModifiers(event) : event)
+    }
+
+    private static func withoutModifiers(_ event: NSEvent) -> NSEvent {
+        guard !event.modifierFlags.isDisjoint(with: [.control, .option, .shift]) else { return event }
+        return NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: [], timestamp: event.timestamp, windowNumber: event.windowNumber,
+                                context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
+    }
 
     /// Esc.
     override func cancelOperation(_ sender: Any?) { close() }

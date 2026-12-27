@@ -25,6 +25,26 @@ enum Pasting {
         }
     }
 
+    /// Whether the keyboard belongs to an app that floats over the one in front, as Spotlight does. False if nobody says.
+    static func isBehindAnother(_ front: NSRunningApplication) -> Bool {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.1) // the panel waits for this
+        for attribute in [kAXFocusedUIElementAttribute, kAXFocusedApplicationAttribute] {
+            var focused: CFTypeRef?, pid: pid_t = 0
+            guard AXUIElementCopyAttributeValue(system, attribute as CFString, &focused) == .success, let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
+                  AXUIElementGetPid(focused as! AXUIElement, &pid) == .success else { continue }
+            if pid == front.processIdentifier || pid == getpid() { return false }
+            return isAnotherApp(NSRunningApplication(processIdentifier: pid)?.bundleURL?.path, than: front.bundleURL?.path)
+        }
+        return false
+    }
+
+    /// Not just another process: web pages in Safari and open panels have their own, and apps bring helpers along.
+    static func isAnotherApp(_ path: String?, than front: String?) -> Bool {
+        guard let path, let front, path.hasSuffix(".app"), path != front else { return false }
+        return !path.hasPrefix(front + "/") && !front.hasPrefix(path + "/")
+    }
+
     static func pressCommandV() {
         // Not always the V of a US keyboard, and some layouts change while ⌘ is held (Russian, "Dvorak – QWERTY ⌘").
         let key = KeyboardLayout.current?.keyCode(typing: "v", holding: .command) ?? kVK_ANSI_V

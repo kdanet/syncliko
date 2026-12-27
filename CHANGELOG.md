@@ -8,11 +8,16 @@ below.
 
 **Mac**
 
-- Quick paste works like ⌘Tab: keep ⌃⌥ down and press V again to go down the list, and let go to paste.
-- The quick paste panel shows a clip in full next to the list, the text with its lines or the picture. ⌘Y or the button in the
-  search field turns the preview on and off.
-- In the panel, ⌘P pins the selected clip, ⌘⌫ deletes it (⌘Z brings it back), and ⌥↩ copies it without pasting.
-- Search finds words anywhere in a long text, not only near its beginning, and shows what is around them.
+- Quick paste works like ⌘Tab: keep ⌃⌥ down and press V again to go down the list, and let go to paste. Esc gives up, also
+  with ⌃⌥ still down.
+- The quick paste panel shows the selected clip in full next to the list, the text with its lines or the picture. ⌘Y or the
+  button in the search field turns the preview on and off.
+- In the panel, ⌘P pins the selected clip, ⌘⌫ deletes it, and ⌥↩ copies it without pasting.
+- Undo brings back everything deleted since it was offered, not only the last clip.
+- Search finds words anywhere in a long text, not only near its beginning, and shows what is around them. It finds a phrase
+  also where a line ends within it.
+- Opened over Spotlight, quick paste copies the clip and says so instead of pasting it into the app behind.
+- When a text expander puts back what was on the clipboard, that no longer counts as a new copy.
 
 ## 0.6.1 — unreleased
 

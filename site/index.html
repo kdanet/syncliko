@@ -67,6 +67,8 @@ h1 {
   margin: 0 0 28px;
   text-wrap: balance;
 }
+/* Narrow phones: "Copy on Linux" with its keys stays on one line, in Android's font, too. */
+@media (max-width: 400px) { h1 { font-size: 10vw; } }
 h1 .line { display: block; }
 /* "Copy" drawn as an Android text selection. The highlight hugs the letters' ink (from the top of
    the C to the bottom of the y) with an even margin on every side, instead of the font's content
@@ -103,7 +105,7 @@ h1 .line { display: block; }
 @keyframes hd-in { from { opacity: 0; transform: scale(0.4); } }
 
 /* The headline goes through pairs of devices: "Copy on Android. / Paste on your Mac ⌘V", "Copy on
-   Mac ⌘C / Paste on your PC Ctrl V" and so on (PAIRS in the script). The platform words decode through
+   Mac ⌘C / Paste on your PC Ctrl+V" and so on (PAIRS in the script). The platform words decode through
    bytes; a line that names a computer carries its keycap, one that names the phone the full stop. Only
    Android's text selection has handles. */
 .flip { display: block; }
@@ -1821,12 +1823,12 @@ if (!/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)) {
   // From, to, and the keys on each line (none on the phone's). Each step changes both words.
   var PAIRS = [
     ['Android', 'Mac', '', '⌘V'],
-    ['Mac', 'PC', '⌘C', 'Ctrl V'],
-    ['Windows', 'Android', 'Ctrl C', ''],
-    ['Linux', 'Mac', 'Ctrl C', '⌘V'],
+    ['Mac', 'PC', '⌘C', 'Ctrl+V'],
+    ['Windows', 'Android', 'Ctrl+C', ''],
+    ['Linux', 'Mac', 'Ctrl+C', '⌘V'],
     ['Mac', 'Android', '⌘C', ''],
-    ['Android', 'PC', '', 'Ctrl V'],
-    ['Linux', 'Android', 'Ctrl C', '']
+    ['Android', 'PC', '', 'Ctrl+V'],
+    ['Linux', 'Android', 'Ctrl+C', '']
   ];
   var pair = 0, small = window.matchMedia('(max-width: 640px)');
   // "Copy on Windows" and its keys don't fit on one line of a phone.

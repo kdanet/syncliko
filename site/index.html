@@ -138,6 +138,7 @@ h1 .line { display: block; }
 
 .ctas { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 /* The visitor's own system comes first and spelled out (the script moves .primary); the rest are short. */
+.btn .tux { width: 1.5em; height: 1.5em; margin-block: -0.15em; }
 .btn small { font: 600 0.68rem/1 var(--mono); padding: 4px 6px; margin-left: -2px; border-radius: 6px; background: var(--code-bg); color: var(--muted); }
 .btn.primary small { background: color-mix(in srgb, var(--paper) 18%, transparent); color: inherit; }
 .ctas .btn.primary { order: -1; }
@@ -800,18 +801,19 @@ h1 .line { display: block; }
 button.nt-node { cursor: pointer; }
 .nt-node svg { width: 90%; height: auto; overflow: visible; --edge: #3b3d47; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .nt-node[data-node="phone"] svg { width: 38%; }
-.nt-node[data-node="server"] svg { width: 50%; }
+.nt-node[data-node="cli"] svg { width: 62%; }
 button.nt-node:hover svg { transform: translateY(-4px); }
 .nt-node b { margin-top: 6px; font: 600 1rem/1.3 var(--text); padding: 0 8px; background: var(--paper); border-radius: 6px; }
+.nt-node b { white-space: nowrap; }
 .nt-node small { max-width: 100%; margin-top: 3px; padding: 3px 9px; border-radius: 999px; background: var(--paper); color: var(--muted); font-size: 0.84rem; line-height: 1.35; white-space: nowrap; transition: background-color 0.4s ease, color 0.4s ease; }
 .nt-node.src small { background: var(--accent); color: var(--paper); }
 .nt-node.got small { background: var(--select); color: var(--ink); }
-.nt-server small { white-space: normal; max-width: 9.500rem; border-radius: 8px; }
+.nt-cli small { white-space: normal; max-width: 11.5rem; border-radius: 8px; text-wrap: balance; }
 .nt-node[data-node="phone"] { --x: 8%; --y: 56%; --mx: 20%; --my: 41%; }
 .nt-node[data-node="pc"] { --x: 31%; --y: 23%; --mx: 50%; --my: 13%; }
 .nt-node[data-node="mac"] { --x: 48%; --y: 77%; --mx: 27%; --my: 75%; }
 .nt-node[data-node="tux"] { --x: 70%; --y: 25%; --mx: 80%; --my: 42%; }
-.nt-node[data-node="server"] { --x: 91%; --y: 68%; --mx: 76%; --my: 77%; }
+.nt-node[data-node="cli"] { --x: 91%; --y: 68%; --mx: 76%; --my: 77%; }
 .nt-dot { position: absolute; left: 0; top: 0; padding: 5px 10px; margin: -14px 0 0 -30px; border-radius: 999px; background: var(--accent); color: var(--paper); font: 500 0.74rem/1.25 var(--mono); white-space: nowrap; pointer-events: none; }
 .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px 32px; margin-top: clamp(20px, 3vw, 40px); }
 .facts p { margin: 0; color: var(--muted); font-size: 0.97rem; line-height: 1.55; }
@@ -821,7 +823,7 @@ button.nt-node:hover svg { transform: translateY(-4px); }
   .nt { aspect-ratio: 1 / 1.420; max-width: 460px; margin-inline: auto; }
   .nt-node { left: var(--mx); top: var(--my); width: 40%; }
   .nt-node small { font-size: 0.76rem; padding-inline: 7px; }
-  .nt-server small { max-width: 9rem; }
+  .nt-cli small { max-width: 9.8rem; }
 }
 @media (max-width: 460px) { .facts { grid-template-columns: 1fr; gap: 18px; } }
 
@@ -901,7 +903,8 @@ button.nt-node:hover svg { transform: translateY(-4px); }
 .duo > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; min-width: 0; }
 .duo h3 { margin-top: 22px; }
 .duo p { margin: 0; max-width: 56ch; color: var(--muted); }
-.duo code, .platform code, .route-row code { font: 400 0.88em var(--mono); background: var(--code-bg); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+.duo a { text-underline-offset: 3px; }
+.duo code, .get code, .route-row code { font: 400 0.88em var(--mono); background: var(--code-bg); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
 .fl { margin: 0; padding: 10px 22px; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); display: flex; flex-direction: column; justify-content: center; }
 .fl li { display: flex; align-items: center; gap: 16px; padding: 14px 0; }
 .fl li + li { border-top: 1px solid var(--line); }
@@ -917,9 +920,6 @@ button.nt-node:hover svg { transform: translateY(-4px); }
 .term b { color: #9bf5c8; font-weight: 600; user-select: none; }
 @media (prefers-color-scheme: dark) { .term { box-shadow: 0 0 0 1px var(--line); } }
 @media (max-width: 820px) { .duo { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; row-gap: 40px; } .duo > div { grid-row: auto; grid-template-rows: auto; } }
-.platform h3 small { margin-left: 4px; padding: 3px 7px; border-radius: 6px; background: var(--code-bg); color: var(--muted); font: 600 0.68rem/1 var(--mono); vertical-align: 0.2em; }
-.platform .note a { color: inherit; }
-.install .grid, .platform { scroll-margin-top: 20px; }
 
 /* Both ways: real copy-paste situations as one framed ledger. Each row shows the route as small
    device tokens (phone, Mac) and the moment in two lines: what you copy, then how. */
@@ -989,21 +989,49 @@ kbd { font: 500 0.86em/1 var(--text); padding: 2px 5px 1px; border: 1px solid va
 .qa details p { margin: 0 0 20px; max-width: 64ch; color: var(--muted); }
 
 /* Install */
-.install .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 28px; }
-
-/* Cards side by side share the grid's rows (title, steps, buttons, note) through subgrid, so the buttons line up
-   whatever the length of each card's steps. */
-.install .grid { grid-template-rows: repeat(2, auto 1fr auto auto); row-gap: 0; }
-@media (min-width: 761px) { .platform:nth-child(n+3) { margin-top: 16px; } }
-.platform { border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; background: var(--raised);
-  display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 14px; }
-.platform ol { margin: 0; padding-left: 1.2em; color: var(--muted); }
-.platform li { margin-bottom: 8px; padding-left: 4px; }
-.platform .btn-row { display: flex; flex-wrap: wrap; gap: 10px; align-self: end; }
-.platform .note { margin: 0; font-size: var(--step--1); color: var(--muted); }
-@media (max-width: 760px) {
-  .install .grid { grid-template-columns: 1fr; grid-template-rows: none; row-gap: 16px; }
-  .platform { grid-row: auto; grid-template-rows: auto; }
+.gets { margin-top: 28px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
+.get { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 4px 20px; padding: 18px 22px; scroll-margin-top: 20px; }
+.get + .get { border-top: 1px solid var(--line); }
+/* As tall as the two lines beside it, and there it stays when the steps are open. */
+.get-icon { display: grid; place-items: center; height: calc(1.8rem + 28px); }
+.get-icon .os-icon { width: 40px; height: 40px; }
+.get-icon .tux { width: 46px; height: 46px; }
+.get-icon .android { width: 46px; height: 28px; }
+.get-icon .apple { width: auto; height: auto; font: 400 3rem/1 -apple-system, BlinkMacSystemFont, sans-serif; transform: translateY(-0.05em); }
+.get-text { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
+.get h3 { margin: 0; line-height: 1.8rem; }
+.get h3 small { margin-left: 2px; padding: 3px 7px; border-radius: 6px; background: var(--code-bg); color: var(--muted); font: 600 0.68rem/1 var(--mono); vertical-align: 0.2em; }
+.get-text > p { margin: 0; color: var(--muted); font-size: var(--step--1); }
+.get-text details { flex-basis: 100%; }
+.get-text summary { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--accent); font-size: var(--step--1); cursor: pointer; list-style: none; }
+.get-text summary::-webkit-details-marker { display: none; }
+.get-text summary::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.get-text details[open] summary::after { margin-top: 4px; transform: rotate(-135deg); }
+.get ol { margin: 8px 0 6px; padding-left: 1.25em; max-width: 62ch; color: var(--muted); font-size: 0.97rem; line-height: 1.55; }
+.get li { margin-bottom: 6px; padding-left: 2px; }
+/* One button for each system. The arrow opens its other files; on Linux, where everybody has to choose, the
+   whole button does. */
+.get-btns { position: relative; display: flex; align-self: start; width: 164px; padding-top: 6px; }
+.get-btns .btn { justify-content: center; min-height: 44px; padding: 0 16px; font-size: 0.97rem; white-space: nowrap; }
+.get-btns > .btn { flex: 1; }
+.get-btns > .btn:not(:last-child) { border-radius: 12px 0 0 12px; }
+.more summary { width: 45px; margin-left: 1px; border-radius: 0 12px 12px 0; cursor: pointer; list-style: none; user-select: none; }
+.more.whole { flex: 1; }
+.more.whole summary { width: 100%; margin: 0; gap: 12px; border-radius: 12px; }
+.more summary::-webkit-details-marker { display: none; }
+.get .more summary::after { content: ""; flex: none; width: 7px; height: 7px; margin: -4px 0 0; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
+.get .more[open] summary::after { margin-top: 4px; transform: rotate(-135deg); }
+.get .more summary { color: var(--paper); }
+.more ul { position: absolute; z-index: 5; right: -1px; top: calc(100% + 8px); width: 290px; margin: 0; padding: 6px; list-style: none; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--ink) 4%, var(--raised)); box-shadow: 0 18px 44px -14px rgba(8, 10, 28, 0.6); }
+.more li { margin: 0; padding: 0; }
+.more a { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 42px; padding: 0 12px; border-radius: 9px; text-decoration: none; }
+.more a:hover, .more a:focus-visible { background: color-mix(in srgb, var(--ink) 9%, var(--raised)); }
+.more b { font: 600 0.97rem/1.35 var(--text); white-space: nowrap; }
+.more small { color: var(--muted); font-size: 0.84rem; line-height: 1.3; text-align: right; }
+@media (max-width: 820px) {
+  .get { padding: 16px 18px; gap: 4px 14px; }
+  .get-btns { grid-column: 1 / -1; width: 100%; }
+  .more ul { left: 0; width: auto; }
 }
 .install .fine { margin-top: 18px; }
 
@@ -1037,7 +1065,7 @@ kbd { font: 500 0.86em/1 var(--text); padding: 2px 5px 1px; border: 1px solid va
           <a class="btn primary" data-os="android" href="#install-android"><svg class="os-icon android" viewBox="3 7.2 18 11" width="24" height="15" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M3.5 18a8.5 8.5 0 0 1 17 0Z M9.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z M16.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M7.4 11.2 5.7 8.3M16.6 11.2l1.7-2.9"/></svg><span><span class="dl">Download for </span>Android</span></a>
           <a class="btn" data-os="mac" href="#install-mac"><span class="os-icon apple" aria-hidden="true">&#xF8FF;</span><svg class="os-icon mac-fallback" viewBox="0 0 24 24" width="20" height="20" style="display:none" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" d="M4.5 6.5a1.5 1.5 0 0 1 1.5-1.5h12a1.5 1.5 0 0 1 1.5 1.5V16h-15ZM2.5 18.5h19"/></svg><span><span class="dl">Download for </span>Mac</span></a>
           <a class="btn" data-os="windows" href="#install-windows"><svg class="os-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 3h8.6v8.6H3zM12.4 3H21v8.6h-8.6zM3 12.4h8.6V21H3zM12.4 12.4H21V21h-8.6z"/></svg><span><span class="dl">Download for </span>Windows</span><small>beta</small></a>
-          <a class="btn" data-os="linux" href="#install-linux"><svg class="os-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m6.8 9 3 3-3 3M12.4 15.4h4.4"/></g></svg><span><span class="dl">Download for </span>Linux</span><small>beta</small></a>
+          <a class="btn" data-os="linux" href="#install-linux"><svg class="os-icon tux" viewBox="-0.6 -0.6 25.2 25.2" width="20" height="20" aria-hidden="true"><use href="#g-tux"/></svg><span><span class="dl">Download for </span>Linux</span><small>beta</small></a>
         </div>
         <p class="fine">Free and open source · Android and Mac 0.6.0 · Windows and Linux 0.7.0 beta</p>
       </div>
@@ -1065,6 +1093,8 @@ kbd { font: 500 0.86em/1 var(--text); padding: 2px 5px 1px; border: 1px solid va
                 <!-- An abstract kitten: one warm capsule with two ears, dot eyes, a blush and a tail. The shared
                      symbol is static: animating it would re-render every copy of it (gallery, chat) on each
                      tick. Only the viewer's own copy moves (see .kitty in the CSS). -->
+                <!-- Tux by Larry Ewing and The GIMP; the drawing is from Simple Icons (CC0). Black and white on any ground: white below, with an edge. -->
+                <symbol id="g-tux" viewBox="-0.6 -0.6 25.2 25.2"><path d="M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 4.807-3.17 6.298-.076 1.092-.3 1.953-1.05 3.02-.885 1.051-2.127 2.75-2.716 4.521-.278.832-.41 1.684-.287 2.489a.424.424 0 00-.11.135c-.26.268-.45.6-.663.839-.199.199-.485.267-.797.4-.313.136-.658.269-.864.68-.09.189-.136.394-.132.602 0 .199.027.4.055.536.058.399.116.728.04.97-.249.68-.28 1.145-.106 1.484.174.334.535.47.94.601.81.2 1.91.135 2.774.6.926.466 1.866.67 2.616.47.526-.116.97-.464 1.208-.946.587-.003 1.23-.269 2.26-.334.699-.058 1.574.267 2.577.2.025.134.063.198.114.333l.003.003c.391.778 1.113 1.132 1.884 1.071.771-.06 1.592-.536 2.257-1.306.631-.765 1.683-1.084 2.378-1.503.348-.199.629-.469.649-.853.023-.4-.2-.811-.714-1.376v-.097l-.003-.003c-.17-.2-.25-.535-.338-.926-.085-.401-.182-.786-.492-1.046h-.003c-.059-.054-.123-.067-.188-.135a.357.357 0 00-.19-.064c.431-1.278.264-2.55-.173-3.694-.533-1.41-1.465-2.638-2.175-3.483-.796-1.005-1.576-1.957-1.56-3.368.026-2.152.236-6.133-3.544-6.139z" fill="#fff" stroke="#fff" stroke-width="1.1" stroke-linejoin="round"/><path d="M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 4.807-3.17 6.298-.076 1.092-.3 1.953-1.05 3.02-.885 1.051-2.127 2.75-2.716 4.521-.278.832-.41 1.684-.287 2.489a.424.424 0 00-.11.135c-.26.268-.45.6-.663.839-.199.199-.485.267-.797.4-.313.136-.658.269-.864.68-.09.189-.136.394-.132.602 0 .199.027.4.055.536.058.399.116.728.04.97-.249.68-.28 1.145-.106 1.484.174.334.535.47.94.601.81.2 1.91.135 2.774.6.926.466 1.866.67 2.616.47.526-.116.97-.464 1.208-.946.587-.003 1.23-.269 2.26-.334.699-.058 1.574.267 2.577.2.025.134.063.198.114.333l.003.003c.391.778 1.113 1.132 1.884 1.071.771-.06 1.592-.536 2.257-1.306.631-.765 1.683-1.084 2.378-1.503.348-.199.629-.469.649-.853.023-.4-.2-.811-.714-1.376v-.097l-.003-.003c-.17-.2-.25-.535-.338-.926-.085-.401-.182-.786-.492-1.046h-.003c-.059-.054-.123-.067-.188-.135a.357.357 0 00-.19-.064c.431-1.278.264-2.55-.173-3.694-.533-1.41-1.465-2.638-2.175-3.483-.796-1.005-1.576-1.957-1.56-3.368.026-2.152.236-6.133-3.544-6.139zm.529 3.405h.013c.213 0 .396.062.584.198.19.135.33.332.438.533.105.259.158.459.166.724 0-.02.006-.04.006-.06v.105a.086.086 0 01-.004-.021l-.004-.024a1.807 1.807 0 01-.15.706.953.953 0 01-.213.335.71.71 0 00-.088-.042c-.104-.045-.198-.064-.284-.133a1.312 1.312 0 00-.22-.066c.05-.06.146-.133.183-.198.053-.128.082-.264.088-.402v-.02a1.21 1.21 0 00-.061-.4c-.045-.134-.101-.2-.183-.333-.084-.066-.167-.132-.267-.132h-.016c-.093 0-.176.03-.262.132a.8.8 0 00-.205.334 1.18 1.18 0 00-.09.4v.019c.002.089.008.179.02.267-.193-.067-.438-.135-.607-.202a1.635 1.635 0 01-.018-.2v-.02a1.772 1.772 0 01.15-.768c.082-.22.232-.406.43-.533a.985.985 0 01.594-.2zm-2.962.059h.036c.142 0 .27.048.399.135.146.129.264.288.344.465.09.199.14.4.153.667v.004c.007.134.006.2-.002.266v.08c-.03.007-.056.018-.083.024-.152.055-.274.135-.393.2.012-.09.013-.18.003-.267v-.015c-.012-.133-.04-.2-.082-.333a.613.613 0 00-.166-.267.248.248 0 00-.183-.064h-.021c-.071.006-.13.04-.186.132a.552.552 0 00-.12.27.944.944 0 00-.023.33v.015c.012.135.037.2.08.334.046.134.098.2.166.268.01.009.02.018.034.024-.07.057-.117.07-.176.136a.304.304 0 01-.131.068 2.62 2.62 0 01-.275-.402 1.772 1.772 0 01-.155-.667 1.759 1.759 0 01.08-.668 1.43 1.43 0 01.283-.535c.128-.133.26-.2.418-.2zm1.37 1.706c.332 0 .733.065 1.216.399.293.2.523.269 1.052.468h.003c.255.136.405.266.478.399v-.131a.571.571 0 01.016.47c-.123.31-.516.643-1.063.842v.002c-.268.135-.501.333-.775.465-.276.135-.588.292-1.012.267a1.139 1.139 0 01-.448-.067 3.566 3.566 0 01-.322-.198c-.195-.135-.363-.332-.612-.465v-.005h-.005c-.4-.246-.616-.512-.686-.71-.07-.268-.005-.47.193-.6.224-.135.38-.271.483-.336.104-.074.143-.102.176-.131h.002v-.003c.169-.202.436-.47.839-.601.139-.036.294-.065.466-.065zm2.8 2.142c.358 1.417 1.196 3.475 1.735 4.473.286.534.855 1.659 1.102 3.024.156-.005.33.018.513.064.646-1.671-.546-3.467-1.089-3.966-.22-.2-.232-.335-.123-.335.59.534 1.365 1.572 1.646 2.757.13.535.16 1.104.021 1.67.067.028.135.06.205.067 1.032.534 1.413.938 1.23 1.537v-.043c-.06-.003-.12 0-.18 0h-.016c.151-.467-.182-.825-1.065-1.224-.915-.4-1.646-.336-1.77.465-.008.043-.013.066-.018.135-.068.023-.139.053-.209.064-.43.268-.662.669-.793 1.187-.13.533-.17 1.156-.205 1.869v.003c-.02.334-.17.838-.319 1.35-1.5 1.072-3.58 1.538-5.348.334a2.645 2.645 0 00-.402-.533 1.45 1.45 0 00-.275-.333c.182 0 .338-.03.465-.067a.615.615 0 00.314-.334c.108-.267 0-.697-.345-1.163-.345-.467-.931-.995-1.788-1.521-.63-.4-.986-.87-1.15-1.396-.165-.534-.143-1.085-.015-1.645.245-1.07.873-2.11 1.274-2.763.107-.065.037.135-.408.974-.396.751-1.14 2.497-.122 3.854a8.123 8.123 0 01.647-2.876c.564-1.278 1.743-3.504 1.836-5.268.048.036.217.135.289.202.218.133.38.333.59.465.21.201.477.335.876.335.039.003.075.006.11.006.412 0 .73-.134.997-.268.29-.134.52-.334.74-.4h.005c.467-.135.835-.402 1.044-.7zm2.185 8.958c.037.6.343 1.245.882 1.377.588.134 1.434-.333 1.791-.765l.211-.01c.315-.007.577.01.847.268l.003.003c.208.199.305.53.391.876.085.4.154.78.409 1.066.486.527.645.906.636 1.14l.003-.007v.018l-.003-.012c-.015.262-.185.396-.498.595-.63.401-1.746.712-2.457 1.57-.618.737-1.37 1.14-2.036 1.191-.664.053-1.237-.2-1.574-.898l-.005-.003c-.21-.4-.12-1.025.056-1.69.176-.668.428-1.344.463-1.897.037-.714.076-1.335.195-1.814.12-.465.308-.797.641-.984l.045-.022zm-10.814.049h.01c.053 0 .105.005.157.014.376.055.706.333 1.023.752l.91 1.664.003.003c.243.533.754 1.064 1.189 1.637.434.598.77 1.131.729 1.57v.006c-.057.744-.48 1.148-1.125 1.294-.645.135-1.52.002-2.395-.464-.968-.536-2.118-.469-2.857-.602-.369-.066-.61-.2-.723-.4-.11-.2-.113-.602.123-1.23v-.004l.002-.003c.117-.334.03-.752-.027-1.118-.055-.401-.083-.71.043-.94.16-.334.396-.4.69-.533.294-.135.64-.202.915-.47h.002v-.002c.256-.268.445-.601.668-.838.19-.201.38-.336.663-.336zm7.159-9.074c-.435.201-.945.535-1.488.535-.542 0-.97-.267-1.28-.466-.154-.134-.28-.268-.373-.335-.164-.134-.144-.333-.074-.333.109.016.129.134.199.2.096.066.215.2.36.333.292.2.68.467 1.167.467.485 0 1.053-.267 1.398-.466.195-.135.445-.334.648-.467.156-.136.149-.267.279-.267.128.016.034.134-.147.332a8.097 8.097 0 01-.69.468zm-1.082-1.583V5.64c-.006-.02.013-.042.029-.05.074-.043.18-.027.26.004.063 0 .16.067.15.135-.006.049-.085.066-.135.066-.055 0-.092-.043-.141-.068-.052-.018-.146-.008-.163-.065zm-.551 0c-.02.058-.113.049-.166.066-.047.025-.086.068-.14.068-.05 0-.13-.02-.136-.068-.01-.066.088-.133.15-.133.08-.031.184-.047.259-.005.019.009.036.03.03.05v.02h.003z" fill="#101014"/></symbol>
                 <symbol id="g-kitty-fg" viewBox="0 0 60 60">
                   <ellipse cx="30" cy="56.4" rx="12" ry="1.6" fill="#d48a5c" opacity="0.25"/>
                   <path d="M41 53.4c6.6 0 9-5 6.8-10" fill="none" stroke="#f29a45" stroke-width="3.8" stroke-linecap="round"/>
@@ -1464,7 +1494,7 @@ Error: connect <span class="msel" data-src="err">ECONNREFUSED 10.0.0.5:5432</spa
     <div class="wrap">
       <p class="eyebrow">Your devices</p>
       <h2>Copy on any of them, paste on all the others</h2>
-      <p class="prose">Any number of phones, Macs, PCs and Linux machines share one clipboard. Each talks straight to the others. Pick a device to copy something on it.</p>
+      <p class="prose">Any number of phones, Macs, PCs and Linux machines share one clipboard. Each talks straight to the others. Pick a device to copy something on it. For Linux without a desktop there’s the CLI.</p>
       <div class="nt" id="net">
         <svg class="defs" width="0" height="0" aria-hidden="true"><defs>
           <linearGradient id="nt-mac" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="var(--wall-2)"/><stop offset=".55" stop-color="var(--wall-3)"/><stop offset="1" stop-color="var(--wall-1)"/></linearGradient>
@@ -1476,7 +1506,7 @@ Error: connect <span class="msel" data-src="err">ECONNREFUSED 10.0.0.5:5432</spa
           <button type="button" class="nt-node" data-node="pc" aria-label="Copy something on Office PC, a Windows computer"><svg viewBox="0 0 120 90"><path d="M53 68h14l1.600 11H51.400z" fill="var(--alu-lo)"/><rect x="40" y="78" width="40" height="3.600" rx="1.800" fill="var(--alu-lo)"/><rect x="9" y="5" width="102" height="64" rx="3.400" fill="var(--glass)" stroke="var(--edge)" stroke-width=".8"/><rect x="11.200" y="7.200" width="97.600" height="59.600" rx="1.600" fill="url(#nt-win)"/><rect x="24" y="15" width="62" height="38" rx="2.200" fill="var(--raised)"/><path d="M24 23h62M24 30.500h62M24 38h62M24 45.500h62M40 23v30M62 23v30" stroke="var(--line)" stroke-width="1"/><rect x="62" y="30.500" width="24" height="7.500" fill="none" stroke="#1c9152" stroke-width="1.400"/><path d="M11.200 60h97.600v5.200a1.600 1.600 0 0 1-1.600 1.600H12.800a1.600 1.600 0 0 1-1.600-1.600z" fill="var(--mbar)"/><g transform="translate(47 61.300)"><path d="M0 0h1.900v1.900H0zM2.200 0h1.900v1.900H2.200zM0 2.200h1.900v1.900H0zM2.200 2.200h1.900v1.900H2.200z" fill="#1b8df2"/><rect x="7.500" width="4.100" height="4.100" rx="1" fill="#f0a91b"/><rect x="15" width="4.100" height="4.100" rx="1" fill="#1772d0"/><rect x="22.500" width="4.100" height="4.100" rx="1" fill="#1c9152"/></g></svg><b>Office PC</b><small data-idle="Windows">Windows</small></button>
           <button type="button" class="nt-node" data-node="mac" aria-label="Copy something on MacBook"><svg viewBox="0 0 120 90"><rect x="14" y="16" width="92" height="59" rx="5" fill="var(--glass)" stroke="var(--edge)" stroke-width=".8"/><rect x="16.6" y="18.6" width="86.8" height="53" rx="2.6" fill="url(#nt-mac)"/><path d="M52 18.6h16v2.2a1.6 1.6 0 0 1-1.6 1.6H53.6a1.6 1.6 0 0 1-1.6-1.6z" fill="var(--glass)"/><rect x="28" y="28" width="64" height="32" rx="3.4" fill="var(--raised)"/><circle cx="32.4" cy="32.2" r="1.2" fill="var(--tl-r)"/><circle cx="36.2" cy="32.2" r="1.2" fill="var(--tl-y)"/><circle cx="40" cy="32.2" r="1.2" fill="var(--tl-g)"/><path d="M33 40h26M33 45h38M33 50h20" stroke="var(--line)" stroke-width="2.2" stroke-linecap="round"/><rect x="42" y="63.5" width="36" height="6" rx="2.4" fill="var(--mbar)"/><path d="M7 75h106v1.4c0 2.4-2 4-4.6 4H11.6C9 80.4 7 78.8 7 76.400z" fill="var(--alu-lo)"/><path d="M52 75h16c0 1.500-1 2.200-2.400 2.200H54.400C53 77.200 52 76.500 52 75z" fill="var(--glass)" opacity=".55"/></svg><b>MacBook</b><small data-idle="Mac">Mac</small></button>
           <button type="button" class="nt-node" data-node="tux" aria-label="Copy something on atlas, a Linux laptop"><svg viewBox="0 0 120 90"><rect x="16" y="14" width="88" height="60" rx="4" fill="var(--glass)" stroke="var(--edge)" stroke-width=".8"/><rect x="18.400" y="16.400" width="83.200" height="53.600" rx="1.800" fill="url(#nt-tux)"/><path d="M18.400 18.200a1.800 1.800 0 0 1 1.800-1.800h79.600a1.800 1.800 0 0 1 1.800 1.800V21H18.400z" fill="#000"/><rect x="30" y="27" width="60" height="37" rx="3" fill="#241f31"/><path d="M30 30a3 3 0 0 1 3-3h54a3 3 0 0 1 3 3v3H30z" fill="#3a3448"/><path d="M35 39h10M35 49h10" stroke="#7ee0a1" stroke-width="2" stroke-linecap="round"/><path d="M49 39h22M35 44h30M49 49h14M35 54h24" stroke="#bdb5cc" stroke-width="2" stroke-linecap="round"/><path d="M9 74h102v1.500c0 2.500-2 4.500-4.500 4.500h-93C11 80 9 78 9 75.500z" fill="#3a3c46"/></svg><b>atlas</b><small data-idle="Linux">Linux</small></button>
-          <div class="nt-node nt-server" data-node="server"><svg viewBox="26 14 68 67"><g fill="#1d1f28" stroke="var(--edge)" stroke-width=".8"><rect x="28" y="16" width="64" height="19" rx="3.600"/><rect x="28" y="38" width="64" height="19" rx="3.600"/><rect x="28" y="60" width="64" height="19" rx="3.600"/></g><g stroke="#5a5c68" stroke-width="2" stroke-linecap="round"><path d="M58 25.500h26M58 47.500h26M58 69.500h26"/></g><g fill="#4ade80"><circle cx="36" cy="25.500" r="2"/><circle cx="36" cy="47.500" r="2"/><circle cx="36" cy="69.500" r="2"/></g><g fill="#5a5c68"><circle cx="43" cy="25.500" r="2"/><circle cx="43" cy="47.500" r="2"/><circle cx="43" cy="69.500" r="2"/></g></svg><b>backup</b><small>A server gets only what you send to it</small></div>
+          <div class="nt-node nt-cli" data-node="cli"><svg viewBox="20 12 80 64"><rect x="21" y="13" width="78" height="60" rx="5" fill="#171823" stroke="var(--edge)" stroke-width=".9"/><path d="M21 18a5 5 0 0 1 5-5h68a5 5 0 0 1 5 5v6H21z" fill="#262836"/><g fill="#5a5c68"><circle cx="28" cy="18.500" r="1.700"/><circle cx="34" cy="18.500" r="1.700"/><circle cx="40" cy="18.500" r="1.700"/></g><g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="6.600" font-weight="600"><text x="27" y="37" fill="#9bf5c8">$</text><text x="33" y="37" fill="#e9ebf5">syncliko copy</text><text x="27" y="49" fill="#9bf5c8">$</text><text x="33" y="49" fill="#e9ebf5">syncliko send</text><text x="27" y="61" fill="#9bf5c8">$</text></g><rect x="33" y="55.500" width="4" height="7" fill="#e9ebf5"/></svg><b>CLI</b><small>Linux without a desktop</small></div>
       </div>
       <div class="facts">
         <div><h3>Pair once</h3><p>Scan a code, paste an invite or pick a computer nearby. The rest of your devices then know the new one, too.</p></div>
@@ -1540,13 +1570,13 @@ Error: connect <span class="msel" data-src="err">ECONNREFUSED 10.0.0.5:5432</spa
           <ul class="fl" aria-label="An example of the list of files">
             <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.500A1.500 1.500 0 0 1 4.500 5h4l2 2.500h9A1.500 1.500 0 0 1 21 9v9.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18.500z"/></svg><span><b>Lisbon photos.zip</b><small>To Office PC · 1.2 of 1.9 GB</small><i class="bar"><i></i></i></span></li>
             <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg><span><b>contract.pdf</b><small>From Pixel · in Downloads</small></span></li>
-            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg><span><b>shop.sql.gz</b><small>From backup · in Downloads</small></span></li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg><span><b>shop.sql.gz</b><small>From atlas · in Downloads</small></span></li>
           </ul>
           <h3>Send files of any size</h3>
           <p>Share them to Syncliko on the phone, use Send with Syncliko in Finder, or drop them on a device in the window on Windows and Linux. A folder arrives as a zip. If the connection drops, the transfer goes on where it stopped.</p>
         </div>
         <div>
-          <pre class="term"><i># on a server, with the invite from your computer</i>
+          <pre class="term"><i># on Linux without a desktop, with an invite</i>
 <b>$</b> syncliko join
 
 <i># from a script to your phone</i>
@@ -1555,8 +1585,8 @@ Error: connect <span class="msel" data-src="err">ECONNREFUSED 10.0.0.5:5432</spa
 <i># to the clipboard of all your devices, and back</i>
 <b>$</b> git log -1 --format=%H | syncliko copy
 <b>$</b> syncliko paste > notes.txt</pre>
-          <h3>Works without a screen</h3>
-          <p>The <code>syncliko</code> command is on Mac, Windows and Linux. On a server it’s one file that runs on any Linux. A server gets only what you send to it, and what it sends waits for your OK.</p>
+          <h3>The same from the CLI</h3>
+          <p>The <code>syncliko</code> command comes with the app on Mac, Windows and Linux. On a Mac, Settings → General shows how to set it up. For a machine without a desktop, such as a Raspberry Pi or a VPS, there’s <a href="#install-cli">the CLI on its own</a>. Such a device gets only what you send to it, and what it sends waits for your OK.</p>
         </div>
       </div>
     </div>
@@ -1637,66 +1667,95 @@ adb shell appops set com.syncliko.android SYSTEM_ALERT_WINDOW allow</pre>
     <div class="wrap">
       <p class="eyebrow">Install</p>
       <h2>Install it on two devices, then pair them</h2>
-      <p class="prose">The first device shows a code, the second scans it or takes an invite. Every other one is paired the same way, with any you already have.</p>
-      <div class="grid">
-        <div class="platform" id="install-mac">
-          <h3>Mac</h3>
-          <ol>
-            <li>Open the disk image and drag Syncliko to Applications.</li>
-            <li>Open Syncliko from Applications and confirm when macOS asks about an app downloaded from the internet. It’s notarized by Apple.</li>
-            <li>Click the Syncliko icon in the menu bar, then Add Device to show a QR code.</li>
-            <li>In Privacy &amp; Security → Paste from Other Apps, set Syncliko to Always Allow.</li>
-          </ol>
-          <div class="btn-row">
-            <a class="btn primary" href="https://github.com/kdanet/syncliko/releases/latest/download/Syncliko.dmg"><span class="os-icon apple" aria-hidden="true">&#xF8FF;</span><svg class="os-icon mac-fallback" viewBox="0 0 24 24" width="20" height="20" style="display:none" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" d="M4.5 6.5a1.5 1.5 0 0 1 1.5-1.5h12a1.5 1.5 0 0 1 1.5 1.5V16h-15ZM2.5 18.5h19"/></svg>Download for Mac</a>
-            <a class="btn" href="https://github.com/kdanet/syncliko/releases" rel="noopener">All releases</a>
+      <p class="prose">One device shows a code, the other scans it or takes it as an invite.</p>
+      <div class="gets">
+        <div class="get" id="install-mac">
+          <span class="get-icon"><span class="os-icon apple" aria-hidden="true">&#xF8FF;</span><svg class="os-icon mac-fallback" viewBox="0 0 24 24" width="20" height="20" style="display:none" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" d="M4.5 6.5a1.5 1.5 0 0 1 1.5-1.5h12a1.5 1.5 0 0 1 1.5 1.5V16h-15ZM2.5 18.5h19"/></svg></span>
+          <div class="get-text">
+            <h3>Mac</h3><p>macOS 26 or newer, Apple silicon</p>
+            <details><summary>How to install</summary>
+              <ol>
+                <li>Open the disk image and drag Syncliko to Applications.</li>
+                <li>Open it and confirm when macOS asks about an app from the internet. It’s notarized by Apple.</li>
+                <li>In Privacy &amp; Security → Paste from Other Apps, set Syncliko to Always Allow.</li>
+                <li>To pair, click the icon in the menu bar, then Add Device.</li>
+              </ol>
+            </details>
           </div>
-          <p class="note">macOS 26 or newer on Apple silicon. Syncliko checks for new versions and offers them in its menu.</p>
+          <div class="get-btns"><a class="btn primary" href="https://github.com/kdanet/syncliko/releases/latest/download/Syncliko.dmg" aria-label="Download for Mac">Download</a></div>
         </div>
-        <div class="platform" id="install-android">
-          <h3>Android</h3>
-          <ol>
-            <li>Download the APK and open it. Allow installs from your browser when Android asks.</li>
-            <li>Scan the QR code on your computer and check that both screens show the same 6-digit code.</li>
-            <li>Allow local network access, notifications and unrestricted battery use.</li>
-            <li>Turn on “Syncliko automatic sending” in Accessibility settings. If it’s greyed out, open App info → ⋮ → Allow restricted settings first. Or set up Advanced over ADB.</li>
-          </ol>
-          <div class="btn-row">
-            <a class="btn primary" href="https://github.com/kdanet/syncliko/releases/latest/download/Syncliko.apk"><svg class="os-icon android" viewBox="3 7.2 18 11" width="24" height="15" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M3.5 18a8.5 8.5 0 0 1 17 0Z M9.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z M16.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M7.4 11.2 5.7 8.3M16.6 11.2l1.7-2.9"/></svg>Download APK</a>
-            <a class="btn" href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kdanet/syncliko" rel="noopener">Add to Obtainium</a>
+        <div class="get" id="install-android">
+          <span class="get-icon"><svg class="os-icon android" viewBox="3 7.2 18 11" width="24" height="15" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M3.5 18a8.5 8.5 0 0 1 17 0Z M9.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z M16.6 14.2a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0Z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M7.4 11.2 5.7 8.3M16.6 11.2l1.7-2.9"/></svg></span>
+          <div class="get-text">
+            <h3>Android</h3><p>Android 12 or newer</p>
+            <details><summary>How to install</summary>
+              <ol>
+                <li>Open the APK and allow installs from your browser when Android asks.</li>
+                <li>Scan the code on your computer and check that both screens show the same 6 digits.</li>
+                <li>Allow local network access, notifications and unrestricted battery use.</li>
+                <li>Turn on “Syncliko automatic sending” in Accessibility settings. If it’s greyed out, first open App info → ⋮ → Allow restricted settings.</li>
+              </ol>
+            </details>
           </div>
-          <p class="note">Android 12 or newer. Obtainium installs new versions from GitHub Releases as they come out.</p>
+          <div class="get-btns"><a class="btn primary" href="https://github.com/kdanet/syncliko/releases/latest/download/Syncliko.apk" aria-label="Download for Android">Download</a><details class="more" name="more"><summary class="btn primary" aria-label="Other ways to get it for Android"></summary><ul><li><a href="https://github.com/kdanet/syncliko/releases/latest/download/Syncliko.apk"><b>APK file</b><small>install it yourself</small></a></li><li><a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/kdanet/syncliko" rel="noopener"><b>Obtainium</b><small>keeps it up to date</small></a></li></ul></details></div>
         </div>
-        <div class="platform" id="install-windows">
-          <h3>Windows <small>beta</small></h3>
-          <ol>
-            <li>Open the installer. It isn’t signed yet, so Windows warns about an unknown publisher: choose More info → Run anyway.</li>
-            <li>If Smart App Control is on, Windows won’t run it at all. Please wait for the final version then.</li>
-            <li>Choose Add a device in the Syncliko window and scan the code with your phone.</li>
-          </ol>
-          <div class="btn-row">
-            <a class="btn primary" href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/Syncliko-x64.exe"><svg class="os-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 3h8.6v8.6H3zM12.4 3H21v8.6h-8.6zM3 12.4h8.6V21H3zM12.4 12.4H21V21h-8.6z"/></svg>Download for Windows</a>
-            <a class="btn" href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/Syncliko-arm64.exe">For Arm</a>
+        <div class="get" id="install-windows">
+          <span class="get-icon"><svg class="os-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 3h8.6v8.6H3zM12.4 3H21v8.6h-8.6zM3 12.4h8.6V21H3zM12.4 12.4H21V21h-8.6z"/></svg></span>
+          <div class="get-text">
+            <h3>Windows <small>beta</small></h3><p>Windows 11</p>
+            <details><summary>How to install</summary>
+              <ol>
+                <li>Open the installer. It isn’t signed yet, so Windows warns about an unknown publisher: choose More info → Run anyway.</li>
+                <li>If Smart App Control is on, Windows won’t run it. Please wait for the final version then.</li>
+                <li>To pair, choose Add a device in the Syncliko window.</li>
+              </ol>
+            </details>
           </div>
-          <p class="note">Windows 11. Syncliko tells you when there’s a new version.</p>
+          <div class="get-btns"><a class="btn primary" href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/Syncliko-x64.exe" aria-label="Download for Windows">Download</a><details class="more" name="more"><summary class="btn primary" aria-label="Other versions for Windows"></summary><ul><li><a href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/Syncliko-x64.exe"><b>Intel or AMD</b><small>most PCs</small></a></li><li><a href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/Syncliko-arm64.exe"><b>Arm</b><small>Snapdragon and others</small></a></li></ul></details></div>
         </div>
-        <div class="platform" id="install-linux">
-          <h3>Linux <small>beta</small></h3>
-          <ol>
-            <li>Download the package for your system and install it: <code>sudo apt install ./syncliko-linux-amd64.deb</code></li>
-            <li>Open Syncliko and choose Add a device, or run <code style="white-space: nowrap">syncliko pair</code>.</li>
-            <li>On Wayland, turn on the quick paste shortcut in Settings.</li>
-          </ol>
-          <div class="btn-row">
-            <a class="btn primary" href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.deb"><svg class="os-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m6.8 9 3 3-3 3M12.4 15.4h4.4"/></g></svg>Debian, Ubuntu</a>
-            <a class="btn" href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.rpm">Fedora</a>
-            <a class="btn" href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.pkg.tar.zst">Arch</a>
-            <a class="btn" href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.tar.gz">Server</a>
+        <div class="get" id="install-linux">
+          <span class="get-icon"><svg class="os-icon tux" viewBox="-0.6 -0.6 25.2 25.2" width="20" height="20" aria-hidden="true"><use href="#g-tux"/></svg></span>
+          <div class="get-text">
+            <h3>Linux <small>beta</small></h3><p>Ubuntu 24.04 or newer, Debian, Fedora, Arch</p>
+            <details><summary>How to install</summary>
+              <ol>
+                <li>Install the package: <code>sudo apt install ./syncliko-linux-amd64.deb</code>, or with <code>dnf install</code> or <code>pacman -U</code>.</li>
+                <li>To pair, choose Add a device in the window, or run <code>syncliko pair</code>.</li>
+                <li>On Wayland, turn on the quick paste shortcut in Settings.</li>
+              </ol>
+            </details>
           </div>
-          <p class="note">GTK 4.14 and libadwaita 1.5, as in Ubuntu 24.04. <a href="https://github.com/kdanet/syncliko/releases/tag/v0.7.0-beta.1" rel="noopener">Files for Arm and checksums</a></p>
+          <div class="get-btns"><details class="more whole" name="more"><summary class="btn primary" aria-label="Download for Linux: choose a package">Download</summary><ul><li><a href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.deb"><b>Ubuntu, Debian</b><small>.deb</small></a></li><li><a href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.rpm"><b>Fedora</b><small>.rpm</small></a></li><li><a href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.pkg.tar.zst"><b>Arch</b><small>.pkg.tar.zst</small></a></li><li><a href="https://github.com/kdanet/syncliko/releases/tag/v0.7.0-beta.1" rel="noopener"><b>Arm</b><small>all files on GitHub</small></a></li></ul></details></div>
+        </div>
+        <div class="get" id="install-cli">
+          <span class="get-icon"><svg class="os-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m6.8 9 3 3-3 3M12.4 15.4h4.4"/></g></svg></span>
+          <div class="get-text">
+            <h3>CLI <small>beta</small></h3><p>For Linux without a desktop, one file</p>
+            <details><summary>How to install</summary>
+              <ol>
+                <li>Unpack it and put it in place: <code>tar xzf syncliko-linux-amd64.tar.gz &amp;&amp; sudo install syncliko /usr/local/bin</code></li>
+                <li>Start it with the system: <code>syncliko service install</code>, and <code>loginctl enable-linger</code> to keep it running while you’re logged out.</li>
+                <li>Run <code>syncliko join</code> and paste an invite from another device.</li>
+              </ol>
+            </details>
+          </div>
+          <div class="get-btns"><a class="btn primary" href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.tar.gz" aria-label="Download the CLI for Linux">Download</a><details class="more" name="more"><summary class="btn primary" aria-label="Other versions of the CLI"></summary><ul><li><a href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-amd64.tar.gz"><b>Intel or AMD</b><small>most servers and PCs</small></a></li><li><a href="https://github.com/kdanet/syncliko/releases/download/v0.7.0-beta.1/syncliko-linux-arm64.tar.gz"><b>Arm</b><small>Raspberry Pi and others</small></a></li></ul></details></div>
+        </div>
+        <div class="get" id="build">
+          <span class="get-icon"><svg class="os-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M12.5.75C6.146.75 1 5.896 1 12.25c0 5.089 3.292 9.387 7.863 10.91.575.101.79-.244.79-.546 0-.273-.014-1.178-.014-2.142-2.889.532-3.636-.704-3.866-1.35-.13-.331-.69-1.352-1.18-1.625-.402-.216-.977-.748-.014-.762.906-.014 1.553.834 1.769 1.179 1.035 1.74 2.688 1.25 3.349.948.1-.747.402-1.25.733-1.538-2.559-.287-5.232-1.279-5.232-5.678 0-1.25.445-2.285 1.178-3.09-.115-.288-.517-1.467.115-3.048 0 0 .963-.302 3.163 1.179.92-.259 1.897-.388 2.875-.388.977 0 1.955.13 2.875.388 2.2-1.495 3.162-1.179 3.162-1.179.633 1.581.23 2.76.115 3.048.733.805 1.179 1.825 1.179 3.09 0 4.413-2.688 5.39-5.247 5.678.417.36.776 1.05.776 2.128 0 1.538-.014 2.774-.014 3.162 0 .302.216.662.79.547C20.709 21.637 24 17.324 24 12.25 24 5.896 18.854.75 12.5.75Z"/></svg></span>
+          <div class="get-text">
+            <h3>Build from source</h3><p>All the code is open, MIT license</p>
+            <details><summary>How to build</summary>
+              <ol>
+                <li>Get the code: <code>git clone https://github.com/kdanet/syncliko</code></li>
+                <li>Follow the steps for <a href="https://github.com/kdanet/syncliko#mac" rel="noopener">Mac</a>, <a href="https://github.com/kdanet/syncliko#android" rel="noopener">Android</a>, <a href="https://github.com/kdanet/syncliko/tree/main/windows#build" rel="noopener">Windows</a> or <a href="https://github.com/kdanet/syncliko/tree/main/linux#build" rel="noopener">Linux</a>.</li>
+              </ol>
+            </details>
+          </div>
+          <div class="get-btns"><a class="btn" href="https://github.com/kdanet/syncliko" rel="noopener">View on GitHub</a></div>
         </div>
       </div>
-      <p class="fine">Syncliko is free, on every system. The source and every release are on <a href="https://github.com/kdanet/syncliko" rel="noopener">GitHub</a>.</p>
+      <p class="fine">Checksums and older versions are in <a href="https://github.com/kdanet/syncliko/releases/" rel="noopener">all releases</a>.</p>
     </div>
   </section>
 </main>
@@ -1713,8 +1772,8 @@ adb shell appops set com.syncliko.android SYSTEM_ALERT_WINDOW allow</pre>
 /* The Apple logo (menu bar, Mac buttons) is a glyph only Apple's fonts have. Elsewhere drop it, and the
    Mac buttons show their laptop icon instead (hidden in the markup, so it never shows next to the logo). */
 if (!/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)) {
-  document.querySelectorAll('.mbar .apple, .btn .apple').forEach(function (el) { el.remove(); });
-  document.querySelectorAll('.btn .mac-fallback').forEach(function (el) { el.style.display = 'block'; });
+  document.querySelectorAll('.mbar .apple, .btn .apple, .get-icon .apple').forEach(function (el) { el.remove(); });
+  document.querySelectorAll('.btn .mac-fallback, .get-icon .mac-fallback').forEach(function (el) { el.style.display = 'block'; });
 }
 /* The download button for this system goes first. An iPhone or anything unknown keeps Android's. */
 (function () {
@@ -2217,6 +2276,7 @@ if (!/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)) {
       camera('both');
       var srcSide = sc.dir === 'a2m' ? 'phone' : 'mac', dstSide = sc.dir === 'a2m' ? 'mac' : 'phone';
       var settle = Promise.all([settled(q('.win[data-app="' + sc.mac + '"]'), 1400), settled(q('.app[data-app="' + sc.phone + '"]'), 1400)]);
+      settle.catch(function () {});  // the wait may be aborted first
       await wait(1100);
       await settle;
       if (sc.tri) { await playTri(sc); await wait(1100); return; }
@@ -2385,8 +2445,23 @@ if (!/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)) {
   }
   document.querySelectorAll('.stage').forEach(scene);
 })();
-/* Your devices: lines between all of them, and a copy that goes from the chosen one to the rest. A server
-   (limited) is on the picture, but gets nothing by itself. Plays on its own while it's on screen. */
+/* The steps of a system open once its file is downloaded, or when a button at the top leads there. */
+(function () {
+  function steps(id) { var d = document.querySelector('#' + id + ' .get-text details'); if (d) d.open = true; }
+  var menus = document.querySelectorAll('.more');
+  function close(but) { menus.forEach(function (m) { if (m !== but) m.open = false; }); }
+  document.querySelectorAll('.get-btns a').forEach(function (a) { a.addEventListener('click', function () { close(); steps(a.closest('.get').id); }); });
+  document.addEventListener('click', function (e) { close(e.target.closest && e.target.closest('.more')); });
+  document.addEventListener('keydown', function (e) {
+    var m = e.key === 'Escape' && document.querySelector('.more[open]');
+    if (m) { m.open = false; m.querySelector('summary').focus(); }
+  });
+  function here() { if (/^#install-[a-z]+$/.test(location.hash)) steps(location.hash.slice(1)); }
+  window.addEventListener('hashchange', here);
+  here();
+})();
+/* Your devices: lines between all of them, and a copy that goes from the chosen one to the rest. The
+   CLI is on the picture, but on a machine without a desktop it gets nothing by itself. Plays on its own while it's on screen. */
 (function () {
   var box = document.getElementById('net');
   if (!box) return;

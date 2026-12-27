@@ -178,6 +178,9 @@ enum Snapshot {
             if let event = keyEvent("\r", code: UInt16(kVK_Return), modifiers: .option, in: window) { window.sendEvent(event) }
             settle()
             check(copied == [items[0]] && picked == [history[4]], "quick paste: ⌥↩ only copies")
+            if let event = keyEvent("\r", code: UInt16(kVK_Return), modifiers: [.control, .option], in: window) { window.sendEvent(event) }
+            settle()
+            check(copied == [items[0]], "but not with ⌃, too")
             key(NSDownArrowFunctionKey, code: 125, in: window)
             settle()
             press("p", in: window)
@@ -194,6 +197,12 @@ enum Snapshot {
             press("z", in: window)
             settle()
             check(model.history.contains { $0.id == items[1].id }, "⌘Z brings it back")
+            for _ in 0..<2 { if let event = keyEvent("\u{7F}", code: UInt16(kVK_Delete), modifiers: .command, in: window) { NSApp.sendEvent(event) } }
+            settle()
+            check(Set(history.map(\.id)).subtracting(model.history.map(\.id)) == [items[2].id, items[3].id], "⌘⌫ twice deletes the selected clip and the next one")
+            press("z", in: window)
+            settle()
+            check(Set(model.history.map(\.id)) == Set(history.map(\.id)), "and ⌘Z brings back both")
         }
         model.setPreview(history: history, removed: [])
 
@@ -209,6 +218,13 @@ enum Snapshot {
             settle()
             expect(long, "Return below it, as the secret one isn't found,") { key(NSCarriageReturnCharacter, code: 36, in: window) }
         }
+        panel("deep-phrase") { window in
+            type("the minutes.  the lighthouse", in: window)
+            settle()
+            expect(long, "Return on words from the end of one line and the beginning of the next") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+        }
+        // Visible in the row, although it's behind what fits there.
+        panel("search-far") { type("line 9 of", in: $0) }
         panel("deep-nothing") { window in
             type("lighthouses", in: window)
             settle()
@@ -222,6 +238,8 @@ enum Snapshot {
                 for _ in 0..<2 { key(NSDownArrowFunctionKey, code: 125, in: window) }
                 settle()
             }
+            // Still the first clip, which is selected.
+            panel("preview-hover") { movePointer(to: CGPoint(x: 200, y: 53 + 6 + 48 * 2 + 24), in: $0) }
             model.setPreview(history: [image])
             panel("preview-image")
             model.setPreview(history: [history[3]])
@@ -315,8 +333,8 @@ enum Snapshot {
         key(0x1B, code: UInt16(kVK_Escape), in: panel)
         settle()
         check(!closed && (panel.firstResponder as? NSTextView)?.string == "", "Esc clears the search first")
-        key(0x1B, code: UInt16(kVK_Escape), in: panel)
-        check(closed, "and then closes the panel")
+        if let event = keyEvent("\u{1B}", code: UInt16(kVK_Escape), modifiers: dark ? .option : [], in: panel) { panel.sendEvent(event) }
+        check(closed, "and then closes the panel\(dark ? ", also with ⌥ down" : "")")
         panel.close()
     }
 
@@ -416,6 +434,31 @@ enum Snapshot {
         check(!isOpen() && shown.count == 1 && pasteboard.string(forType: .string) == nil, "Esc gives up, whatever is let go after that")
         finish()
 
+        /// A key pressed with the shortcut's modifiers still down.
+        func pressHeld(_ code: Int, _ character: String) {
+            guard let panel = shown.first, let event = keyEvent(character, code: UInt16(code), modifiers: held, in: panel) else { return }
+            panel.sendEvent(event)
+            settle()
+        }
+        for presses in [1, 3] {
+            start(presses)
+            if presses == 1, let panel = shown.first { type("table", in: panel) }
+            pressHeld(kVK_Escape, "\u{1B}")
+            check(!isOpen(), "Esc closes the panel with ⌃⌥ down, after \(presses) presses\(presses == 1 ? " and with something in the search" : "")")
+            held = []
+            settle()
+            check(shown.count == 1 && pasteboard.string(forType: .string) == nil, "and letting go picks nothing then")
+            finish()
+        }
+
+        start(1)
+        pressHeld(kVK_Return, "\r")
+        check(isOpen() && pasteboard.string(forType: .string) == nil, "Return with ⌃⌥ down waits")
+        held = []
+        settle()
+        check(!isOpen() && pasteboard.string(forType: .string) == items[0].clip.text, "and letting go picks")
+        finish()
+
         quickPaste.setPreview(.custom(KeyShortcut(keyCode: kVK_F5, modifiers: [])))
         start(2)
         settle()
@@ -436,6 +479,25 @@ enum Snapshot {
         check(HistoryItem.excerpt(of: Data("one\n\ntwo  Éclair three".utf8), around: "eclair") == "one two Éclair three" && HistoryItem.excerpt(of: Data("one".utf8), around: "two") == nil,
               "a search finds words as they are read")
         check(HistoryItem.excerpt(of: Data((text + " here " + text).utf8), around: "here")?.hasPrefix("…я") == true, "and shows what is around them")
+        check(HistoryItem.oneLine(" two\u{A0} \r\n\tthree ") == "two three" && HistoryItem.excerpt(of: Data("one two\r\n\u{A0}three  four".utf8), around: "two three four") == "one two three four",
+              "also across lines and different spaces")
+        func item(_ text: String) -> HistoryItem { HistoryItem(clip: .text(text, origin: "mac"), direction: .sent, peerName: nil, date: Date()) }
+        let far = item(String(repeating: "a ", count: 60) + "needle and more")
+        check(far.matches("needle") && far.excerpt(around: "needle")?.hasPrefix("…a a") == true && far.excerpt(around: "needle")?.hasSuffix("a needle and more") == true,
+              "a row shows the place that was found if it's too far to the right")
+        check(item("a needle").excerpt(around: "needle") == nil && far.excerpt(around: "nothing") == nil, "and only then")
+
+        var selection = ClipSelection()
+        selection.keep(in: [])
+        selection.keep(in: [items[1]])
+        check(selection.id == items[1].id && selection.index(in: Array(items.prefix(3))) == 1, "the first result stays selected when others come above it")
+        selection.move(to: 2, in: items)
+        selection.keep(in: [far] + items)
+        check(selection.id == items[2].id, "so does the selected clip when something is copied")
+        let rest = [far] + items.filter { $0.id != items[2].id }
+        check(selection.index(in: rest) == 3, "if it goes, the next one is selected")
+        selection.keep(in: rest)
+        check(selection.id == items[3].id && selection.index(in: [far, items[0]]) == 1 && selection.index(in: []) == 0, "or the last one")
     }
 
     private static func checkQuickPasteRules() {
@@ -471,6 +533,10 @@ enum Snapshot {
         check([version(26, 4), version(27, 0), version(27, 2), version(27, 3), version(28, 0)].map { Pasting.pane($0) } == [old, new, new, newest, newest], "the permission's name by macOS version")
         check(!Pasting.isAllowed(.apiDisabled, trusted: true) && Pasting.isAllowed(.noValue, trusted: false) && !Pasting.isAllowed(.cannotComplete, trusted: false),
               "an app the user didn't allow gets no ⌘V")
+        let safari = "/Applications/Safari.app"
+        check(Pasting.isAnotherApp("/System/Library/CoreServices/Spotlight.app", than: safari), "Spotlight over Safari is noticed")
+        check([safari, safari + "/Contents/Helpers/Web.app", "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc", nil]
+            .allSatisfy { !Pasting.isAnotherApp($0, than: safari) } && !Pasting.isAnotherApp(safari, than: safari + "/Contents/Helpers/Web.app"), "but its own processes aren't another app")
         check(MacCheck.isAnotherOne(stored: "a", current: "b") && !MacCheck.isAnotherOne(stored: "a", current: "a") && !MacCheck.isAnotherOne(stored: nil, current: "b")
               && !MacCheck.isAnotherOne(stored: "a", current: nil), "data from another Mac is noticed, and only that")
     }
@@ -503,9 +569,26 @@ enum Snapshot {
         model.setPreview(devices: [device])
         model.setPreviewWatching(true)
         check(texts() == ["two", "one"] && model.history.allSatisfy { $0.peerName == nil }, "with quick paste on, copies go to Recent without a phone")
+        copy("two")
+        let copiedAt = model.history.first?.date
         copy("expanded", marked: [transient])
         copy("two")
-        check(texts() == ["two", "one"], "and what it brings back isn't a new one")
+        check(texts() == ["two", "one"] && model.history.first?.date == copiedAt, "and what it brings back isn't a new one")
+        if let two = model.history.first { model.delete(two) }
+        copy("expanded", marked: [transient])
+        copy("two")
+        check(texts() == ["one"], "nor does it return to Recent after it was deleted there")
+        copy("two")
+        check(texts() == ["two", "one"], "but copied again, it does")
+        copy("expanded", marked: [transient])
+        copy("three")
+        check(texts() == ["three", "two", "one"], "and something else after a temporary copy is new")
+        if let two = model.history.dropFirst().first {
+            copy("expanded", marked: [transient])
+            model.restore(two)
+            for _ in 0..<3 { settle() }
+        }
+        check(texts() == ["two", "three", "one"], "so is what the user picks then")
         copy("from Raycast", marked: ["org.nspasteboard.AutoGeneratedType"])
         copy("password", marked: [transient, "org.nspasteboard.ConcealedType"])
         check(texts().prefix(2) == ["password", "from Raycast"] && model.history.first?.clip.header.sensitive == true, "but copies made in Raycast and passwords are")
@@ -573,8 +656,16 @@ enum Snapshot {
         reset()
         model.delete(pinned)
         model.delete(plain)
+        check(model.removedClips.count == 2, "removals add up")
         model.undoRemoval()
-        check(model.history.contains(plain) && !model.history.contains(pinned), "Undo is for the latest removal")
+        check(model.history == byDate && model.removedClips.isEmpty, "and Undo brings back all of them")
+
+        reset()
+        model.historyLimit = 0
+        model.setPreview(history: model.history + [again])
+        model.delete(again)
+        model.undoRemoval()
+        check(model.historyLimit == 30 && model.history.count == byDate.count && model.history.contains(pinned), "also those that a lower limit removed, with the limit")
         reset()
     }
 

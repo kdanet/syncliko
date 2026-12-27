@@ -52,12 +52,15 @@ struct HistoryItem: Identifiable, Equatable {
 
     private static func preview(of content: Data) -> String {
         // A cut in the middle of a character decodes to U+FFFD at the end; drop it.
-        String(decoding: content.prefix(2_000), as: UTF8.self)
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        oneLine(String(decoding: content.prefix(2_000), as: UTF8.self))
             .prefix(400)
             .trimmingCharacters(in: CharacterSet(charactersIn: "\u{FFFD}"))
     }
 
+    /// With a single space for every line break, tab, no-break space or several of them.
+    nonisolated static func oneLine(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
+    /// `query` has to be `oneLine`, too, here and below.
     func matches(_ query: String) -> Bool {
         preview.localizedStandardContains(query) || (peerName?.localizedStandardContains(query) ?? false)
     }
@@ -68,10 +71,24 @@ struct HistoryItem: Identifiable, Equatable {
     /// The words around the first place in the whole text that has `query`. Takes a while for megabytes.
     nonisolated static func excerpt(of content: Data, around query: String) -> String? {
         let text = String(decoding: content, as: UTF8.self)
-        guard let found = text.localizedStandardRange(of: query) else { return nil }
+        // A line may end between two words that are looked for. For a single one, it needn't take that long.
+        return excerpt(of: query.contains(" ") ? oneLine(text) : text, around: query)
+    }
+
+    private nonisolated static func excerpt(of text: String, around query: String) -> String? {
+        text.localizedStandardRange(of: query).map { excerpt(of: text, around: $0) }
+    }
+
+    private nonisolated static func excerpt(of text: String, around found: Range<String.Index>) -> String {
         let start = text.index(found.lowerBound, offsetBy: -20, limitedBy: text.startIndex) ?? text.startIndex
         let end = text.index(found.upperBound, offsetBy: 200, limitedBy: text.endIndex) ?? text.endIndex
-        return (start == text.startIndex ? "" : "…") + text[start..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return (start == text.startIndex ? "" : "…") + oneLine(String(text[start..<end]))
+    }
+
+    /// The same within `preview`, if `query` is too far to the right there to be seen in a row of the list.
+    func excerpt(around query: String) -> String? {
+        guard let found = preview.localizedStandardRange(of: query), preview.distance(from: preview.startIndex, to: found.upperBound) > 60 else { return nil }
+        return Self.excerpt(of: preview, around: found)
     }
 
     /// The link to open, for a clip that is one.
@@ -219,6 +236,14 @@ final class AppModel {
     private var lastLocalDelivered: Set<Data> = []
     /// What was there before the pasteboard changed. The change may turn out to be the same content copied again.
     private var previousClip: (clip: Clip, at: Date, delivered: Set<Data>)?
+    /// What was known before the last change of the pasteboard, if that came right after something temporary: a program that puts something there for
+    /// a moment, such as a text expander, then brings back what was there. That isn't a new copy.
+    private struct Known {
+        let hash: String
+        /// It was `lastLocalClip`, which is `previousClip` since the change.
+        let wasCurrent: Bool
+        let keptUnsent: String?, unreadChangeAt: Date?, unreadCopy: NetworkCenter.LocalCopy?
+    }
     /// When the pasteboard changed, until that copy is read. It isn't read while nobody could receive it.
     private var unreadChangeAt: Date?
     /// The same, unless it's too old to deliver. By the clock, because timers stand still while the Mac sleeps.
@@ -360,14 +385,14 @@ final class AppModel {
         if let candidate { pendingPairing = candidate }
         if let outcome { pairingOutcome = outcome }
         if let access { pasteboardAccess = access }
-        if let removed { removedClips = removed }
+        if let removed { (removedClips, undoLimit) = (removed, nil) }
         if let waiting { waitingForPhone = waiting }
         if let fromAnotherMac { isFromAnotherMac = fromAnotherMac }
     }
 
     /// Lets a preview notice copies on the snapshots' pasteboard.
     func setPreviewWatching(_ on: Bool) {
-        pasteboard.onChange = { [weak self] in self?.pasteboardChanged() }
+        pasteboard.onChange = { [weak self] in self?.pasteboardChanged(mayBeBack: $0) }
         if on { watchPasteboardIfNeeded() } else { pasteboard.stop() }
     }
     #endif
@@ -493,7 +518,7 @@ final class AppModel {
         files.onAccept = { [weak self] in self?.network.allowFile($0) }
         network.onAllowed = { [weak self] in self?.give($0) }
         network.setAlongside(alongside)
-        pasteboard.onChange = { [weak self] in self?.pasteboardChanged() }
+        pasteboard.onChange = { [weak self] in self?.pasteboardChanged(mayBeBack: $0) }
         watchPasteboardIfNeeded()
         refreshPasteboardAccess()
 
@@ -545,6 +570,7 @@ final class AppModel {
         forgetWaitingCopy()
         lastLocalClip = nil
         previousClip = nil
+        keptUnsent = nil
         unreadCopy = nil
         // For the network: what is on the clipboard from now on is newer than all it knows, whatever it is.
         _ = network.copied()
@@ -575,28 +601,46 @@ final class AppModel {
 
     /// The pasteboard changed. We read it only when someone can receive it or Recent keeps every copy — fewer reads
     /// means fewer privacy prompts and no needless exposure of what the user copies.
-    private func pasteboardChanged() {
+    private func pasteboardChanged(mayBeBack: Bool) {
         refreshPasteboardAccess()
         // Whatever is there now, readable or not, replaces the clip a reconnecting phone would have got.
         if let clip = lastLocalClip { previousClip = (clip, lastLocalAt, lastLocalDelivered) }
+        let hash = mayBeBack ? lastLocalClip?.header.sha256 ?? keptUnsent : nil
+        let known = hash.map { Known(hash: $0, wasCurrent: lastLocalClip != nil, keptUnsent: keptUnsent, unreadChangeAt: unreadChangeAt, unreadCopy: unreadCopy) }
         lastLocalClip = nil
         keptUnsent = nil
         guard !isPaused, pasteboardAccess != .alwaysDeny else { return }
         unreadChangeAt = Date()
         unreadCopy = network.copied()
-        guard receivers.isEmpty, networkReceivers.isEmpty else { return readAndSend() }
+        guard receivers.isEmpty, networkReceivers.isEmpty else { return readAndSend(known: known) }
         waitForPhone()
-        if keepsLocalCopies { keepUnsentCopy() }
+        if keepsLocalCopies { keepUnsentCopy(known) }
     }
 
     /// Puts a copy that no phone can take right now in Recent. It may still be sent later (see waitForPhone).
-    private func keepUnsentCopy() {
-        let copiedAt = Date()
+    private func keepUnsentCopy(_ known: Known?) {
+        let copiedAt = Date(), copy = unreadCopy
         pasteboard.read { [weak self] clip, isCurrent in
-            guard let self, let clip, keepsLocalCopies, !echo.shouldSuppress(clip.header.sha256) else { return }
+            guard let self, let clip else { return }
+            if let known, known.hash == clip.header.sha256 {
+                // Unless a device has come and got it meanwhile.
+                if isCurrent, let copy, unreadCopy === copy { goBack(to: known, from: copy) }
+                return
+            }
+            guard keepsLocalCopies, !echo.shouldSuppress(clip.header.sha256) else { return }
             if isCurrent { keptUnsent = clip.header.sha256 }
             remember(HistoryItem(clip: clip, direction: .sent, peerName: nil, date: copiedAt))
         }
+    }
+
+    /// Nothing was copied: what was there before is back.
+    private func goBack(to known: Known, from copy: NetworkCenter.LocalCopy) {
+        network.takeBack(copy)
+        if known.wasCurrent, let previousClip { (lastLocalClip, lastLocalAt, lastLocalDelivered) = previousClip }
+        keptUnsent = known.keptUnsent
+        // It may still wait for a phone. The timer started anew, but what counts is the time.
+        if known.unreadChangeAt == nil { forgetWaitingCopy() } else { unreadChangeAt = known.unreadChangeAt }
+        unreadCopy = known.unreadCopy
     }
 
     /// Keeps the unread copy for as long as it's worth delivering.
@@ -629,10 +673,15 @@ final class AppModel {
         case network
     }
 
-    private func readAndSend(to audience: Audience = .everyone) {
+    private func readAndSend(to audience: Audience = .everyone, known: Known? = nil) {
         let copiedAt = unreadChangeAt ?? Date(), copy = unreadCopy ?? network.copied()
         pasteboard.read { [weak self] clip, isCurrent in
             guard let self else { return }
+            // One that was still to be sent goes out like any other.
+            if let clip, let known, known.hash == clip.header.sha256, known.unreadChangeAt == nil {
+                if isCurrent, !isPaused { goBack(to: known, from: copy) }
+                return
+            }
             guard isCurrent else {
                 // Converting a big image can take seconds, and something newer arrived meanwhile. Sending this now would
                 // put the older content on the phone, but it was copied, so it belongs in Recent.
@@ -876,20 +925,24 @@ final class AppModel {
         offerUndo(removed)
     }
 
+    /// One after the other adds up: Undo brings back all of them.
     private func offerUndo(_ removed: [HistoryItem], limit: Int? = nil) {
-        removedClips = removed
-        undoLimit = limit
+        removedClips += removed
+        undoLimit = undoLimit ?? limit
         undoTimer?.invalidate()
         undoTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.removedClips = [] }
+            MainActor.assumeIsolated {
+                self?.removedClips = []
+                self?.undoLimit = nil
+            }
         }
     }
 
     func undoRemoval() {
-        if let undoLimit { historyLimit = undoLimit } // a higher one: drops nothing, so removedClips stays as it is
+        if let undoLimit { historyLimit = max(historyLimit, undoLimit) } // drops nothing, so removedClips stays as it is
         undoLimit = nil
         var items = history
-        for removed in removedClips {
+        for removed in removedClips.sorted(by: { $0.date > $1.date }) {
             // The same thing may have been copied again since; it keeps the pin then.
             if let index = items.firstIndex(where: { $0.clip.header.sha256 == removed.clip.header.sha256 }) {
                 items[index].pinned = items[index].pinned || removed.pinned

@@ -38,7 +38,10 @@ final class PasteboardBridge {
     private let readQueue = DispatchQueue(label: "syncliko.pasteboard.read", qos: .userInitiated)
     /// The clip from Recent that is on the pasteboard now. Reading it back could give another one: a HEIC would become a JPEG.
     private var restored: (clip: Clip, changeCount: Int)?
-    var onChange: (() -> Void)?
+    /// A program has put something there for a moment, and nothing else has come since.
+    private var isTemporary = false
+    /// `mayBeBack`: right after something temporary, so it may be what was there before.
+    var onChange: ((_ mayBeBack: Bool) -> Void)?
 
     init(deviceId: String) {
         self.deviceId = deviceId
@@ -54,6 +57,7 @@ final class PasteboardBridge {
     func start() {
         guard timer == nil else { return }
         lastChangeCount = pasteboard.changeCount
+        isTemporary = false
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
@@ -77,8 +81,13 @@ final class PasteboardBridge {
         guard count != lastChangeCount else { return }
         lastChangeCount = count
         // As if nothing had happened: what was copied before is usually back in a moment.
-        if Self.isTemporary(Set(pasteboard.types ?? [])) { return }
-        onChange?()
+        let types = Set(pasteboard.types ?? [])
+        if Self.isTemporary(types) { return isTemporary = true }
+        let mayBeBack = isTemporary
+        isTemporary = false
+        // The same for something Syncliko had put there: with that mark, it can only be back.
+        if mayBeBack, types.contains(Self.originType) { return }
+        onChange?(mayBeBack)
     }
 
     /// Reads the current pasteboard off the main thread (Universal Clipboard content is fetched over
@@ -166,6 +175,7 @@ final class PasteboardBridge {
         pasteboard.prepareForNewContents(with: [])
         pasteboard.writeObjects([item])
         lastChangeCount = pasteboard.changeCount
+        isTemporary = false
     }
 
     /// Puts a history entry back on the pasteboard as if the user copied it here,
@@ -174,6 +184,7 @@ final class PasteboardBridge {
         guard let item = makeItem(clip, markOrigin: false) else { return }
         restored = (clip, pasteboard.clearContents())
         pasteboard.writeObjects([item])
+        isTemporary = false
     }
 
     private func makeItem(_ clip: Clip, markOrigin: Bool) -> NSPasteboardItem? {

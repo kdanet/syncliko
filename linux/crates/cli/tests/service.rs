@@ -105,6 +105,7 @@ fn recent_files_and_the_agent() {
     assert_eq!(String::from_utf8(b.run(&["paste"], "").stdout).unwrap(), "из терминала");
     let o = b.run(&["copy", "--to", "PC"], "только ему");
     assert!(o.status.success(), "{o:?}");
+    assert_eq!(String::from_utf8(b.run(&["paste"], "").stdout).unwrap(), "из терминала", "that is still what was copied last");
 
     // During a pause nothing goes anywhere, and nothing is kept
     a.ask(json!({"do": "pause", "on": true}));

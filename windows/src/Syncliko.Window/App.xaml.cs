@@ -4,27 +4,46 @@ namespace Syncliko.Ui;
 
 public sealed partial class App : Application
 {
-    readonly EventWaitHandle _show, _add;
-    readonly bool _isAdd;
+    readonly IReadOnlyDictionary<string, EventWaitHandle> _told;
+    readonly string _what;
     MainWindow? _window;
+    /// <summary>The panel of quick paste. Hidden it keeps the program running, also when the window has closed.</summary>
+    RecentWindow? _panel;
 
-    /// <param name="show">Set when Syncliko is started once more.</param>
-    /// <param name="add">The same, for a new device.</param>
-    /// <param name="isAdd">This start is for a new device.</param>
-    public App(EventWaitHandle show, EventWaitHandle add, bool isAdd)
+    /// <param name="told">Set when Syncliko is started once more, by what for.</param>
+    /// <param name="what">What this start is for: show, add, clips or recent.</param>
+    public App(IReadOnlyDictionary<string, EventWaitHandle> told, string what)
     {
-        (_show, _add, _isAdd) = (show, add, isAdd);
+        (_told, _what) = (told, what);
         InitializeComponent();
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var window = _window = new MainWindow();
-        if (_isAdd) window.AddDevice();
-        window.Activate();
-        void When(EventWaitHandle told, Microsoft.UI.Dispatching.DispatcherQueueHandler act) =>
-            ThreadPool.RegisterWaitForSingleObject(told, (_, _) => window.DispatcherQueue.TryEnqueue(act), null, Timeout.Infinite, executeOnlyOnce: false);
-        When(_show, window.BringForward);
-        When(_add, () => { window.BringForward(); window.AddDevice(); });
+        var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        Do(_what);
+        foreach (var (what, told) in _told) ThreadPool.RegisterWaitForSingleObject(told, (_, _) => queue.TryEnqueue(() => Do(what)), null, Timeout.Infinite, executeOnlyOnce: false);
+    }
+
+    void Do(string what)
+    {
+        if (what == "recent") { Panel().Press(); return; }
+        var isNew = _window is null;
+        if (_window is not { } window)
+        {
+            window = _window = new MainWindow();
+            window.Closed += (_, _) => _window = null;
+        }
+        if (what == "add") window.AddDevice();
+        if (what == "clips") window.ShowRecent();
+        if (isNew) window.Activate(); else window.BringForward();
+    }
+
+    RecentWindow Panel()
+    {
+        if (_panel is { } there) return there;
+        var panel = _panel = new RecentWindow(over: () => { if (_window is null) _panel?.Close(); });
+        panel.Closed += (_, _) => _panel = null;
+        return panel;
     }
 }

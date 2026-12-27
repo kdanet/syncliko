@@ -385,6 +385,160 @@ public class NetworkTests
         await a.Sees(1); await b.Sees(1);
     }
 
+    /// <summary>A big picture is read while something else is copied, here or elsewhere: whatever was copied last wins, not what was ready last.</summary>
+    [Fact]
+    public async Task A_copy_has_its_place_from_the_moment_it_is_made()
+    {
+        await using var a = await Start("A");
+        await using var b = await Start("B");
+        await Pair(a, b);
+        await a.Sees(1); await b.Sees(1);
+        await a.Copy("раньше");
+        await b.Gets("раньше");
+        // B copies while A still reads
+        var slow = a.Node.Copying();
+        await Task.Delay(50); // not in the same millisecond
+        await b.Copy("с B");
+        await a.Gets("с B");
+        Assert.Equal(0, await a.Node.CopyAsync(Clip.OfText("большая картинка"), copy: slow));
+        Assert.Equal("с B", (await a.Node.CurrentAsync())!.Text);
+        // It was only an echo: what was there before is current again
+        var echo = a.Node.Copying();
+        Assert.Null(await a.Node.CurrentAsync());
+        a.Node.TakeBack(echo);
+        Assert.Equal("с B", (await a.Node.CurrentAsync())!.Text);
+        var good = a.Node.Copying();
+        Assert.Equal(1, await a.Node.CopyAsync(Clip.OfText("с A"), copy: good));
+        await b.Gets("с A");
+        // For one device only: what was copied last stays that
+        Assert.Equal(1, await a.Node.CopyAsync(Clip.OfText("только B"), [b.Node.Key]));
+        await b.Gets("только B");
+        Assert.Equal("с A", (await a.Node.CurrentAsync())!.Text);
+        // Paused: nobody gets it, later either, and nothing older comes over it
+        a.Node.SetMode(Mode.Paused);
+        Assert.Equal(0, await a.Copy("в паузе"));
+        Assert.Null(await a.Node.CurrentAsync());
+        a.Node.SetMode(Mode.Auto);
+        a.Node.Switch(b.Node.Key, false);
+        await b.Sees(0);
+        a.Node.Switch(b.Node.Key, true);
+        await a.Sees(1); await b.Sees(1);
+        await Task.Delay(300);
+        Assert.Equal("только B", (await b.Node.CurrentAsync())!.Text);
+    }
+
+    [Fact]
+    public async Task A_server_asks_again_or_needs_not()
+    {
+        await using var mac = await Start("Mac");
+        await using var vps = await Start("vps", headless: true);
+        await Pair(mac, vps);
+        await mac.Sees(1); await vps.Sees(1);
+        await mac.Copy("раз");
+        await vps.Node.AskAsync();
+        var key = (await mac.Wait<Event.Asked>("the question")).Key;
+        mac.Node.Give(key, false);
+        Assert.Equal("declined", (await vps.Wait<Event.Refused>("a refusal")).Why);
+        await vps.Node.AskAsync();
+        await mac.Wait<Event.Asked>("the question");
+        mac.Node.Give(key, true, 10);
+        await vps.Gets("раз");
+        // For ten minutes it needn't ask
+        await mac.Copy("два");
+        await vps.Node.AskAsync();
+        await vps.Gets("два");
+        // Its own copy ends nothing here
+        mac.Node.Give(key, false);
+        await vps.Node.AskAsync();
+        await mac.Wait<Event.Asked>("the question");
+    }
+
+    [Fact]
+    public async Task The_first_refusal_is_not_the_last_word()
+    {
+        await using var mac = await Start("Mac");
+        await using var pc = await Start("PC");
+        await using var vps = await Start("vps", headless: true);
+        await Pair(pc, mac);
+        await mac.Sees(1); await pc.Sees(1);
+        await Pair(vps, mac); // so the Mac knows where the server is, and can tell the PC
+        await vps.Sees(2); await pc.Sees(2); await mac.Sees(2);
+        await pc.Copy("есть");
+        await mac.Gets("есть");
+        await vps.Node.AskAsync();
+        var one = await mac.Wait<Event.Asked>("the question");
+        var two = await pc.Wait<Event.Asked>("the question");
+        mac.Node.Give(one.Key, false);
+        await Task.Delay(200);
+        pc.Node.Give(two.Key, true);
+        Assert.IsType<Event.Received>(await First());
+
+        async Task<Event> First()
+        {
+            await foreach (var e in vps.Events.All()) if (e is Event.Received or Event.Refused) return e;
+            throw new TimeoutException();
+        }
+    }
+
+    [Fact]
+    public async Task A_servers_file_allowed_while_it_is_away()
+    {
+        await using var mac = await Start("Mac");
+        await using var vps = await Start("vps", headless: true);
+        await Pair(mac, vps);
+        await mac.Sees(1); await vps.Sees(1);
+        var path = Path.Combine(vps.Folder, "a.log");
+        await File.WriteAllTextAsync(path, "log");
+        await vps.Node.SendFileAsync(mac.Node.Key, path);
+        var id = (await mac.Wait<Event.File>("the question", e => e.Transfer.State == FileState.Asking)).Transfer.Id;
+        mac.Node.Switch(vps.Node.Key, false);
+        await vps.Sees(0);
+        mac.Node.AllowFile(id);
+        await mac.Wait<Event.File>("the waiting", e => e.Transfer.State == FileState.Waiting);
+        mac.Node.Switch(vps.Node.Key, true);
+        Assert.Equal("log", await File.ReadAllTextAsync((await mac.Wait<Event.File>("the file", e => e.Transfer.State == FileState.Done)).Transfer.Path!));
+        // Out before it was answered: the question goes, too
+        await vps.Node.SendFileAsync(mac.Node.Key, path);
+        await mac.Wait<Event.File>("the question", e => e.Transfer.State == FileState.Asking);
+        await mac.Node.RemoveAsync([vps.Node.Key]);
+        await using var events = mac.Events.All().GetAsyncEnumerator();
+        while (await events.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20)))
+            if (events.Current is Event.File { Transfer: { State: FileState.Failed } t }) { Assert.Equal("the device was removed", t.Error); break; }
+    }
+
+    [Fact]
+    public async Task The_usual_port_is_taken_back()
+    {
+        await using var a = await Start("A");
+        var port = a.Node.Port;
+        await a.Stop();
+        using (var other = new TcpListener(IPAddress.Loopback, port) { ExclusiveAddressUse = true })
+        {
+            other.Start();
+            await a.Restart("A");
+            Assert.NotEqual(port, a.Node.Port);
+            Assert.Contains($"\"port\": {port}", await File.ReadAllTextAsync(Path.Combine(a.Folder, "state", "state.json")));
+        }
+        for (var i = 0; a.Node.Port != port && i < 100; i++) await Task.Delay(100);
+        Assert.Equal(port, a.Node.Port);
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, port);
+    }
+
+    [Fact]
+    public async Task Silent_callers_make_room()
+    {
+        await using var a = await Start("A");
+        await using var b = await Start("B");
+        var silent = new List<TcpClient>();
+        for (var i = 0; i < 60; i++) { var c = new TcpClient(); await c.ConnectAsync(IPAddress.Loopback, a.Node.Port); silent.Add(c); }
+        await Pair(a, b);
+        await a.Sees(1);
+        async Task<bool> IsClosed(TcpClient c) { try { return await c.GetStream().ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(5)) == 0; } catch (IOException) { return true; } }
+        Assert.True(await IsClosed(silent[0]));
+        foreach (var c in silent) c.Dispose();
+    }
+
     static async Task<SslStream> Raw(TestDevice to, SslClientAuthenticationOptions options)
     {
         var tcp = new TcpClient();

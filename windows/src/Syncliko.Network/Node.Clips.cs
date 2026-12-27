@@ -14,7 +14,9 @@ public sealed partial class Node
     /// Sends the current clip to everybody who lacks it, or to one device. Returns to how many.
     int SendCurrent(Conn? one)
     {
-        if (_held is not { } held || _mode == Mode.Paused || held.IsOwn && held.Clip.Header.Only is null && Clock.Running() < _holdUntil) return 0;
+        if (_held is not { } held || _mode == Mode.Paused) return 0;
+        // They get it in a moment, so they count.
+        var isWaiting = held.IsOwn && held.Clip.Header.Only is null && Clock.Running() < _holdUntil;
         var sent = new HashSet<Key>();
         foreach (var net in held.Nets)
         {
@@ -22,6 +24,7 @@ public sealed partial class Node
             if (one is not null) h = h with { To = [] };
             var takers = Takers(net, h).Where(c => (one is null || one == c) && !sent.Contains(c.Peer)).ToList();
             if (takers.Count == 0) continue;
+            if (isWaiting) { sent.UnionWith(takers.Select(c => c.Peer)); continue; }
             var to = h.To.Append(_me.Short).Concat(takers.Select(c => c.Peer.Short));
             // Whoever is switched off here shouldn't get it from somebody else either.
             if (held.IsOwn) to = to.Concat(_store.Known.Where(k => k.Value.Off).Select(k => k.Key.Short));
@@ -31,18 +34,34 @@ public sealed partial class Node
         return sent.Count;
     }
 
-    int Copied(Clip clip, IReadOnlyCollection<Key> only)
+    void Reserve(LocalCopy c, string id)
     {
-        if (clip.Content.Length > Protocol.MaxClip) return 0;
-        var now = Clock.Running();
-        var origin = _me.ToString();
-        var header = clip.Header with
-        {
-            Origin = origin, Only = only.Count == 0 ? null : only.Select(k => k.ToString()).ToList(), To = [], Stamp = _order.Copied(clip.Header.Id, origin, Clock.Wall(), now),
-        };
+        (c.Id, c.At, c.Before, c.Held) = (id, Clock.Running(), _order.Current, _held);
+        _order.Copied(c.Id, _me.ToString(), Clock.Wall(), c.At);
+        // What was there before is out of date.
+        _held = null;
+    }
+
+    void Release(LocalCopy c)
+    {
+        if (_order.StampOf(c.Id) is null) return;
+        _order.TakeBack(c.Before);
+        _held = (Held?)c.Held;
+    }
+
+    int Copied(Clip clip, IReadOnlyCollection<Key> only, LocalCopy? copy)
+    {
+        if (clip.Content.Length > Protocol.MaxClip) { if (copy is not null) Release(copy); return 0; }
+        if (copy is null) Reserve(copy = new LocalCopy(), clip.Header.Id);
+        // Something newer was copied here or came from elsewhere meanwhile.
+        if (_order.StampOf(copy.Id) is not { } stamp) return 0;
+        // Nobody gets it later either, but nothing older comes over it.
+        if (_mode == Mode.Paused) return 0;
+        var header = clip.Header with { Id = copy.Id, Origin = _me.ToString(), Only = only.Count == 0 ? null : only.Select(k => k.ToString()).ToList(), To = [], Stamp = stamp };
         Note(header.Id);
-        Hold(new Held(clip with { Header = header }, MyNetworks.Select(n => n.Id).ToList(), now, IsOwn: true));
+        Hold(new Held(clip with { Header = header }, MyNetworks.Select(n => n.Id).ToList(), copy.At, IsOwn: true));
         var sent = SendCurrent(null);
+        if (only.Count > 0) Release(copy);
         Save();
         return sent;
     }
@@ -167,16 +186,32 @@ public sealed partial class Node
     bool AskAll()
     {
         var some = AllUp.Where(c => !IsLimited(c.Peer)).ToList();
-        foreach (var c in some) c.Wire.Send(new AskClip());
+        _questioned.Clear();
+        _questionedAt = Clock.Running();
+        foreach (var c in some) { _questioned.Add(c.Peer); c.Wire.Send(new AskClip()); }
         return some.Count > 0;
+    }
+
+    /// Not before all have said no: another one may still give it. And only if we have asked.
+    void Refused(Conn c, string why)
+    {
+        if (!_questioned.Remove(c.Peer) || _questioned.Count > 0 || Clock.Running() - _questionedAt > 70_000) return;
+        // Their words would end up on a screen. These are the ones there are.
+        Emit(new Event.Refused(why is "nothing copied yet" or "nothing copied in this network" or "nothing to give" or "paused" ? why : "declined"));
     }
 
     void GotQuestion(Conn c)
     {
+        var now = Clock.Running();
         var isPrivate = _held?.Clip.Header.Only is { } only && !only.Contains(c.Peer.ToString());
         if (_mode == Mode.Paused || isPrivate) c.Wire.Send(Message.Error("rejected", isPrivate ? "nothing to give" : "paused"));
-        else if (!IsLimited(c.Peer)) GiveCurrent(c.Peer, true);
-        else if (_asked.Add(c.Peer)) Emit(new Event.Asked(c.Peer, NameOf(c.Peer)));
+        else if (!IsLimited(c.Peer) || _givenUntil.TryGetValue(c.Peer, out var until) && now < until) GiveCurrent(c.Peer, true);
+        // Whoever overlooked the question is asked again, but not all the time.
+        else if (!_asked.TryGetValue(c.Peer, out var at) || now - at >= 60_000)
+        {
+            _asked[c.Peer] = now;
+            Emit(new Event.Asked(c.Peer, NameOf(c.Peer)));
+        }
     }
 
     void GiveCurrent(Key key, bool yes)

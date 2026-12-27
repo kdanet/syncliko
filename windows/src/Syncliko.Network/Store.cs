@@ -93,7 +93,7 @@ sealed class Store
 }
 
 /// <summary>Files only their owner can read. On Windows a folder in the user's profile is private already.</summary>
-static class PrivateFile
+public static class PrivateFile
 {
     public static void MakeFolder(string path)
     {
@@ -106,7 +106,7 @@ static class PrivateFile
     /// <summary>Replaces the file as a whole, so that it is never half written.</summary>
     public static void Write(string path, byte[] bytes)
     {
-        var temporary = Path.ChangeExtension(path, "new");
+        var temporary = path + ".new";
         var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         using (var f = new FileStream(temporary, options)) { f.Write(bytes); f.Flush(flushToDisk: true); }

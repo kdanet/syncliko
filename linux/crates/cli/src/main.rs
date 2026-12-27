@@ -323,8 +323,8 @@ async fn command(cli: Cli, c: &mut Client) -> Result<()> {
             if cli.json { json(&a) }
             if let Answer::Sent { devices, id } = a {
                 if devices == 0 {
-                    if matches!(c.ask(Request::Status).await?, Answer::Status { paused: true, .. }) {
-                        if only || c.own.is_some() { return fail(5, "syncing is paused, so nothing was sent; go on with `syncliko resume`") }
+                    if let Answer::Status { paused: true, desktop, .. } = c.ask(Request::Status).await? {
+                        if only || !desktop { return fail(5, "syncing is paused, so nothing was sent; go on with `syncliko resume`") }
                         if !cli.json && io::stderr().is_terminal() { eprintln!("Syncing is paused, so it's only on this clipboard.") }
                         return Ok(())
                     }

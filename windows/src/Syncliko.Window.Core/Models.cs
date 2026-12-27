@@ -13,6 +13,8 @@ public interface IUi
     /// <summary>Lets the user tick their own devices; false if they cancel.</summary>
     Task<bool> AskMine(IReadOnlyList<MineRow> rows);
     Task<IReadOnlyList<string>> PickFiles(string device);
+    /// <summary>Null if they cancel.</summary>
+    Task<string?> PickFolder(string device);
     /// <summary>Windows Hello or the PIN. True, too, on a computer without them.</summary>
     Task<bool> Verify(string reason);
     void ShowInFolder(string path);
@@ -104,6 +106,7 @@ public sealed class DeviceRow(MainModel main, string key) : Observable
     }
 
     public async void SendFiles() => await main.Send(this, await main.Ui.PickFiles(Name));
+    public async void SendFolder() { if (await main.Ui.PickFolder(Name) is { } folder) await main.Send(this, [folder]); }
     public async void Switch() => await main.Tell(Request.Switch(key, !IsOn));
     public async void Remove() => await main.Remove(this);
     public async void Adopt() => await main.Adopt(this);
@@ -130,10 +133,11 @@ public sealed class FileRow(MainModel main, string id) : Observable
     public string Glyph => _file.Sending ? "\uE898" : "\uE896";
     public string Note => _file.State switch
     {
-        "done" => _file.Sending ? Texts.Sent : Texts.Received,
+        "done" => _file.Sending ? Texts.SentTo(_file.PeerName) : Texts.ReceivedFrom(_file.PeerName),
+        "preparing" => Texts.FilePreparing,
         "failed" => Texts.FileFailed(Texts.Why(_file.Error)),
         "asking" => Texts.FileAsking,
-        "waiting" => Texts.FileWaiting,
+        "waiting" => Texts.FileWaiting(_file.PeerName),
         _ => HasSize ? $"{Percent:0} %" : Texts.Size(_file.Bytes),
     };
     public double Percent => HasSize ? Math.Min(100, Math.Floor(_file.Bytes * 100.0 / _file.Size!.Value)) : 0;
@@ -141,9 +145,11 @@ public sealed class FileRow(MainModel main, string id) : Observable
     public bool IsMoving => _file.State == "moving";
     public bool IsEndUnknown => IsMoving && !HasSize;
     public bool CanAccept => _file.State == "asking";
-    public bool CanCancel => _file.State is "asking" or "waiting" or "moving";
-    public bool CanShow => !CanCancel && _file.Path is not null;
-    internal bool IsOver => _file.State is "done" or "failed";
+    public bool CanCancel => !IsOver;
+    /// <summary>Something that didn't get there.</summary>
+    public bool CanSendAgain => _file is { State: "failed", Sending: true, Path: not null };
+    public bool CanShow => _file is { State: "done", Path: not null };
+    public bool IsOver => _file.State is "done" or "failed";
 
     internal void Update(Transfer f)
     {
@@ -154,5 +160,8 @@ public sealed class FileRow(MainModel main, string id) : Observable
 
     public async void Accept() => await main.Tell(Request.AllowFile(id));
     public async void Cancel() => await main.Tell(Request.CancelFile(id));
+    /// <summary>Takes the place of this one in the list.</summary>
+    public async void SendAgain() { if (_file.Path is { } p && await main.Tell(Request.Send(p, _file.Peer))) await main.Forget(this); }
+    public async void Remove() => await main.Forget(this);
     public void Show() { if (_file.Path is { } p) main.Ui.ShowInFolder(p); }
 }

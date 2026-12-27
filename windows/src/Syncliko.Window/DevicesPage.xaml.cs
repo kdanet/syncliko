@@ -27,6 +27,7 @@ public sealed partial class DevicesPage : Page
     bool? Checked(bool on) => on;
 
     public void Add() => _window.Open(typeof(PairPage));
+    public void OpenRecent() => _window.ShowRecent();
     public void OpenSettings() => _window.Open(typeof(SettingsPage));
 
     void OnAddKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -53,7 +54,6 @@ public sealed partial class DevicesPage : Page
         try { items = await e.DataView.GetStorageItemsAsync(); }
         catch (COMException x) { Main.Say(x.Message, error: true); return; } // out of an archive, for example
         finally { wait.Complete(); }
-        if (items.Any(i => i.IsOfType(StorageItemTypes.Folder))) Main.Say(Texts.NoFolders);
-        await Main.Send(Row(sender), items.OfType<StorageFile>().Select(f => f.Path).Where(p => p.Length > 0).ToArray());
+        await Main.Send(Row(sender), items.Select(i => i.Path).Where(p => p.Length > 0).ToArray());
     }
 }

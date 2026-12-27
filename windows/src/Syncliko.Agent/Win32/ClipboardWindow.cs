@@ -14,24 +14,49 @@ sealed unsafe class ClipboardWindow : MessageWindow
     /// <summary>More isn't even looked at: a picture of 64 million pixels, and then some.</summary>
     const ulong Most = 300 * 1_048_576;
 
-    readonly Action<Raw> _copied;
+    readonly Action<Raw, LocalCopy, long> _copied;
+    readonly Func<LocalCopy> _copying;
+    readonly Action<LocalCopy> _failed;
     readonly Waiting _waiting = new(Clock.Running);
     int _attempts;
     /// <summary>A program has copied something that isn't read yet.</summary>
     bool _isSettling;
+    /// <summary>The place in the order of what isn't read yet.</summary>
+    LocalCopy? _copy;
+    long _changes;
 
-    /// <param name="copied">What programs copy from now on.</param>
-    public ClipboardWindow(Action<Raw> copied)
+    /// <param name="copied">What programs copy from now on, with the place it got from `copying` and the number of the change. The answer goes to <see cref="Judge"/>.</param>
+    /// <param name="copying">A program has copied something that isn't read yet.</param>
+    /// <param name="failed">That couldn't be read.</param>
+    public ClipboardWindow(Action<Raw, LocalCopy, long> copied, Func<LocalCopy>? copying = null, Action<LocalCopy>? failed = null)
     {
-        _copied = copied;
+        (_copied, _copying, _failed) = (copied, copying ?? (() => new LocalCopy()), failed ?? (_ => { }));
         Open("Syncliko.Clipboard", forMessagesOnly: true);
     }
 
+    /// <summary>How often other programs have changed the clipboard.</summary>
+    public long Changes => Volatile.Read(ref _changes);
+
     public void Put(Put p) => Post(() =>
     {
-        // What was copied here this very moment is newer. Writing now would destroy it before anybody has read it.
-        if (_isSettling) return;
+        // Something was copied here since. If that turns out to be nothing new, this one gets its turn after all.
+        if (p.After < _changes && _lastCopy > p.After) { p.Written?.TrySetResult(false); return; }
+        // Something was copied here before it, a moment ago. Writing now would destroy that before anybody has read it.
+        if (_isSettling && p.After >= _changes) { PInvoke.KillTimer(Window, Settle); Read(); }
+        if (p.After >= _changes) _waiting.IsUnsure = false;
         _waiting.Add(p);
+        Write();
+    });
+
+    /// <summary>The number of the last change that was a new copy.</summary>
+    long _lastCopy;
+
+    /// <summary>What the change of this number was: a new copy, or an echo of what we had before.</summary>
+    public void Judge(long change, bool isCopy) => Post(() =>
+    {
+        if (isCopy) { _lastCopy = Math.Max(_lastCopy, change); _waiting.Copied(change); }
+        if (change < _changes) return; // the last word is still to come
+        _waiting.IsUnsure = false;
         Write();
     });
     public void SetLocked(bool locked) => Post(() => { _waiting.IsLocked = locked; if (!locked) Write(); });
@@ -47,7 +72,11 @@ sealed unsafe class ClipboardWindow : MessageWindow
         {
             case PInvoke.WM_CLIPBOARDUPDATE:
                 if (IsOurs) return 0;
-                _waiting.Clear(); // this copy is newer than what still waits
+                // One copy may be several changes, and only the place of the last one counts.
+                if (_isSettling && _copy is { } before) _failed(before);
+                _copy = _copying();
+                Volatile.Write(ref _changes, _changes + 1); // only now: whoever sees the number can rely on the place
+                _waiting.IsUnsure = true; // probably newer than what still waits
                 (_attempts, _isSettling) = (0, true);
                 // Programs change it several times in a row, and bridges to other clipboards rewrite it at once.
                 PInvoke.SetTimer(Window, Settle, 300, null);
@@ -83,20 +112,31 @@ sealed unsafe class ClipboardWindow : MessageWindow
     {
         if (!TryOpen())
         {
-            if (++_attempts < 10) PInvoke.SetTimer(Window, Settle, 200, null); else _isSettling = false;
+            if (++_attempts < 10) PInvoke.SetTimer(Window, Settle, 200, null); else Nothing(isCopy: false);
             return;
         }
-        _isSettling = false;
         Raw raw;
         try
         {
-            if (IsOurs) return;
+            if (IsOurs) { Nothing(isCopy: false); return; }
             var all = Formats();
-            if (Board.IsOwn(all) || Board.Choose(all) is not { } format || Get(format) is not { Length: > 0 } data) return;
+            // Files, for example: not for us, but not to be replaced by something older either.
+            if (Board.IsOwn(all) || Board.Choose(all) is not { } format) { Nothing(isCopy: true); return; }
+            if (Get(format) is not { Length: > 0 } data) { Nothing(isCopy: false); return; }
             raw = new Raw(format, data, Board.IsSecret(all, Get));
         }
         finally { PInvoke.CloseClipboard(); }
-        _copied(raw);
+        _isSettling = false;
+        _copied(raw, _copy!, _changes);
+    }
+
+    /// <summary>There is nothing to send.</summary>
+    /// <param name="isCopy">Somebody copied it all the same.</param>
+    void Nothing(bool isCopy)
+    {
+        _isSettling = false;
+        if (!isCopy && _copy is { } c) _failed(c);
+        Judge(_changes, isCopy);
     }
 
     static List<Format> Formats()
@@ -135,7 +175,7 @@ sealed unsafe class ClipboardWindow : MessageWindow
                 if (PInvoke.EmptyClipboard()) isThere = p.Formats.Select(f => Set(f.Format, f.Data)).ToList()[0]; // the best one counts
             }
             finally { PInvoke.CloseClipboard(); }
-            if (isThere) { _waiting.Clear(); return; }
+            if (isThere) { _waiting.Done(true); return; }
         }
         PInvoke.SetTimer(Window, Retry, 250, null);
     }

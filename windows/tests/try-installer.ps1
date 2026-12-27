@@ -71,6 +71,29 @@ function Press($name) {
     if ($it) { $it.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 }
 }
 
+# What the window asks the agent: one line of JSON over its pipe.
+function Ask($request) {
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', "syncliko-$([Security.Principal.WindowsIdentity]::GetCurrent().User)", [IO.Pipes.PipeDirection]::InOut)
+    try {
+        $pipe.Connect(5000)
+        $utf8 = [Text.UTF8Encoding]::new($false)
+        $line = $utf8.GetBytes(($request | ConvertTo-Json -Compress) + "`n")
+        $pipe.Write($line, 0, $line.Length); $pipe.Flush()
+        return [IO.StreamReader]::new($pipe, $utf8).ReadLine() | ConvertFrom-Json
+    } finally { $pipe.Dispose() }
+}
+function Recent { (Ask @{ do = 'recent' }).clips }
+
+Add-Type -Namespace Try -Name Keys -MemberDefinition @'
+[DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nuint more);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint window);
+[DllImport("user32.dll")] public static extern nint GetForegroundWindow();
+public static void Down(byte key) { keybd_event(key, 0, 0, 0); }
+public static void Up(byte key) { keybd_event(key, 0, 2, 0); }
+'@
+$win, $alt, $v, $down, $enter = 0x5B, 0x12, 0x56, 0x28, 0x0D
+function Tap($key) { [Try.Keys]::Down($key); Start-Sleep -Milliseconds 60; [Try.Keys]::Up($key); Start-Sleep -Milliseconds 150 }
+
 # A second device: the same program with a folder, a key and a pipe of its own.
 
 $other = Join-Path ([IO.Path]::GetTempPath()) 'syncliko-other'
@@ -147,10 +170,75 @@ $file = "$Pictures\file.bin"
 Check (Wait-For { (Test-Path "$other-received\file.bin") -and (Get-FileHash "$other-received\file.bin").Hash -eq (Get-FileHash $file).Hash }) 'a file arrives whole'
 Remove-Item $file
 
+"typed on the command line" | & $syncliko copy
+Check (Wait-For { (Get-Clipboard -Raw) -like 'typed on the command line*' }) 'a copy of the command line is on the clipboard here, too'
+$folder = New-Item -ItemType Directory -Force "$Pictures\Some folder"
+Set-Content "$folder\in it.txt" 'x'
+& $syncliko send $folder --to Notebook
+Check (Wait-For { Test-Path "$other-received\Some folder.zip" }) 'a folder arrives as a zip'
+Remove-Item $folder -Recurse
+Check ((Ask @{ do = 'files' }).files.Count -eq 2) 'the list of files remembers both'
+
+# Recent
+Set-Clipboard 'пароль' # not marked as one
+$null = Wait-For { (Recent)[0].preview -eq 'пароль' }
+$recent = Ask @{ do = 'recent' }
+$recent | ConvertTo-Json -Depth 4 | Write-Host
+Check (-not $recent.alone -and $recent.shortcut -eq 'Win+Alt+V') 'Recent is on'
+Check (-not $recent.refused) 'nobody else has Win+Alt+V'
+Check (($recent.clips | Where-Object preview -like 'from the other device*').peer -eq 'Notebook') 'it knows where a copy came from'
+$old = $recent.clips | Where-Object preview -like 'Привет, Notebook*'
+Check ((Ask @{ do = 'pick'; id = $old.id }).is -eq 'ok' -and (Wait-For { (Get-Clipboard -Raw) -like 'Привет, Notebook*' })) 'an old copy comes back to the clipboard'
+Check (Wait-For { (As-Other { & $syncliko paste }) -like 'Привет, Notebook*' }) 'and goes to the other device again'
+Check ((Recent)[0].id -eq $old.id) 'and to the top'
+Check ((Ask @{ do = 'recent'; search = 'КОМАНД' }).clips.Count -eq 0 -and (Ask @{ do = 'recent'; search = 'COMMAND line' }).clips.Count -eq 1) 'the search finds what is there'
+$null = Ask @{ do = 'pin'; id = $old.id; on = $true }
+
+# Quick paste into another program: a small editor that writes down what is in it
+$typed = "$Pictures\typed.txt"
+Set-Content "$Pictures\editor.ps1" @"
+Add-Type -AssemblyName System.Windows.Forms
+`$form = [System.Windows.Forms.Form]@{ Text = 'Editor'; Width = 700; Height = 400; StartPosition = 'CenterScreen' }
+`$box = [System.Windows.Forms.TextBox]@{ Multiline = `$true; Dock = 'Fill' }
+`$box.add_TextChanged({ [IO.File]::WriteAllText('$typed', `$box.Text) })
+`$form.Controls.Add(`$box)
+`$form.add_Shown({ `$form.Activate(); `$box.Focus() })
+[void]`$form.ShowDialog()
+"@
+$editor = Start-Process pwsh '-NoProfile', '-File', "`"$Pictures\editor.ps1`"" -PassThru -WindowStyle Hidden
+$null = Wait-For { $editor.Refresh(); $editor.MainWindowHandle -ne 0 }
+Start-Sleep 2
+Tap $alt # whoever has just pressed a key may bring a window forward
+$null = [Try.Keys]::SetForegroundWindow($editor.MainWindowHandle)
+Start-Sleep 1
+$first, $second = (Recent)[0, 1]
+function Typed { if (Test-Path $typed) { [IO.File]::ReadAllText($typed) } }
+[Try.Keys]::Down($win); [Try.Keys]::Down($alt); Tap $v; [Try.Keys]::Up($alt); [Try.Keys]::Up($win)
+Check (Wait-For { @(Get-Process SynclikoWindow -ErrorAction SilentlyContinue).Count -eq 1 }) 'the shortcut opens the panel'
+Start-Sleep 5
+Take-Picture '9-quick-paste'
+Tap $down
+Take-Picture '9-quick-paste-down'
+Tap $enter
+Check (Wait-For { (Typed) -like "$($second.preview)*" } 8) "Enter pastes the second one into the editor ($(Typed))"
+Take-Picture '9-quick-paste-done'
+# Now the program is there already. Like Alt+Tab: hold, press again, let go.
+$second = (Recent)[1]
+Remove-Item $typed -ErrorAction SilentlyContinue
+[Try.Keys]::Down($win); [Try.Keys]::Down($alt); Tap $v; Start-Sleep -Milliseconds 700; Tap $v; Start-Sleep -Milliseconds 500
+Take-Picture '9-quick-paste-held'
+[Try.Keys]::Up($alt); [Try.Keys]::Up($win)
+Check (Wait-For { (Typed) -like "*$($second.preview)*" } 8) "letting go pastes the one it stands at ($(Typed))"
+$editor | Stop-Process -Force
+Remove-Item "$Pictures\editor.ps1", $typed -ErrorAction SilentlyContinue
+
 # The window with something in it, light and dark, English and Russian
 $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 Check (Open-Window) 'the window opens with a device'
 Take-Picture '4-devices'
+Press 'Recent'
+Take-Picture '5-recent'
+$null = Open-Window
 Press 'Settings'
 Take-Picture '5-settings'
 Press 'Check now'
@@ -163,6 +251,8 @@ $null = Open-Window
 Take-Picture '6-devices-ru'
 Press 'Настройки'
 Take-Picture '7-settings-ru'
+$null = Open-Window 'clips'
+Take-Picture '7-recent-ru'
 $null = Open-Window 'add'
 Take-Picture '8-add-ru'
 $env:SYNCLIKO_LANGUAGE = $null
@@ -174,6 +264,8 @@ Check (-not $script:window.HasExited) 'the window stays open'
 Install
 Check (Wait-For { Running }) 'the agent runs after an update'
 Check (Wait-For { (& $syncliko devices) -match 'Notebook' }) 'an update keeps the network'
+Check ((Recent | Where-Object pinned).id -eq $old.id) 'and what was copied'
+Check (@(Get-Process SynclikoWindow -ErrorAction SilentlyContinue).Count -eq 0) 'the installer closes the window, a hidden one, too'
 Start-Other # the installer has closed that one, too
 Check (Wait-For { (& $syncliko devices) -match 'Notebook.*connected' } 60) 'and the devices find each other again'
 As-Other { & $syncliko service stop }

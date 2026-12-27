@@ -110,8 +110,8 @@ public class WindowsTests
     {
         // Two of them, as two programs would.
         using var copied = new BlockingCollection<Raw>();
-        using var ours = new ClipboardWindow(copied.Add);
-        using var other = new ClipboardWindow(_ => { });
+        using var ours = new ClipboardWindow((r, _, _) => copied.Add(r));
+        using var other = new ClipboardWindow((_, _, _) => { });
         long soon = Clock.Running() + 60_000;
         void Program(params (Format, byte[])[] formats) => other.Put(new Put(formats, soon));
         byte[] no = new byte[4];
@@ -135,7 +135,7 @@ public class WindowsTests
         ours.SetLocked(true);
         ours.Put(new Put([(Format.Text, Board.WindowsText("while locked"))], soon));
         using var watching = new BlockingCollection<Raw>();
-        using var third = new ClipboardWindow(watching.Add);
+        using var third = new ClipboardWindow((r, _, _) => watching.Add(r));
         Assert.False(watching.TryTake(out _, 1_000));
         ours.SetLocked(false);
         Assert.Equal("while locked", Encoding.UTF8.GetString(Board.Take(Next(watching))!.Data));
@@ -175,7 +175,7 @@ public class WindowsTests
     public void A_copy_right_after_ours()
     {
         using var copied = new BlockingCollection<Raw>();
-        using var ours = new ClipboardWindow(copied.Add);
+        using var ours = new ClipboardWindow((r, _, _) => copied.Add(r));
         using var editor = new Editor();
         for (var i = 0; i < 8; i++)
         {

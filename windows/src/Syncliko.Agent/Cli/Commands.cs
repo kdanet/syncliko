@@ -61,12 +61,14 @@ sealed class Commands(Machine machine, Terminal terminal, bool json, Options onc
         public async Task<IReadOnlyList<DeviceInfo>> Devices() => (await Ask<Answer.Status>(new Request.Status()).ConfigureAwait(false)).Devices;
 
         /// <summary>With a service started just now, gives the devices a moment to connect.</summary>
-        public async Task Connected()
+        /// <param name="isNeeded">Without a device there is nothing to do.</param>
+        public async Task Connected(bool isNeeded = true)
         {
             if (!IsOwn) return;
             for (var i = 0; i < 50; i++)
             {
                 var all = await Devices().ConfigureAwait(false);
+                if (all.Count == 0 && !isNeeded) return;
                 if (all.Count == 0) throw new Failure(3, "no devices yet; pair one with `syncliko pair` or `syncliko join`");
                 if (all.Any(d => d.State is "connected" or "overlay"))
                 {
@@ -100,6 +102,7 @@ sealed class Commands(Machine machine, Terminal terminal, bool json, Options onc
             case Command.Adopt a: await c.Ask(new Request.Adopt(a.Device)).ConfigureAwait(false); break;
             case Command.Leave l:
                 if (!l.Yes && !await terminal.Confirm("Leave the network? This device has to be paired again to come back.").ConfigureAwait(false)) throw new Failure(6, "");
+                await c.Connected(isNeeded: false).ConfigureAwait(false); // or nobody would hear of it
                 await c.Ask(new Request.Leave()).ConfigureAwait(false);
                 await Task.Delay(500).ConfigureAwait(false); // for the others to hear of it
                 break;
@@ -207,6 +210,7 @@ sealed class Commands(Machine machine, Terminal terminal, bool json, Options onc
             foreach (var d in added) Say.WriteLine($"  {d.Name} ({d.Os})");
         }
         if (!r.Yes && !await terminal.Confirm($"Remove {string.Join(", ", gone.Select(g => g.Name))}?").ConfigureAwait(false)) throw new Failure(6, "");
+        await c.Connected(isNeeded: false).ConfigureAwait(false);
         await c.Ask(new Request.Remove([.. gone.Select(g => g.Key)])).ConfigureAwait(false);
         await Task.Delay(700).ConfigureAwait(false);
         var deaf = (await c.Devices().ConfigureAwait(false)).Where(d => !d.Informed && !d.Limited).Select(d => d.Name).ToList();
@@ -220,11 +224,28 @@ sealed class Commands(Machine machine, Terminal terminal, bool json, Options onc
         if (data.Length == 0) throw new Failure(2, "nothing to copy");
         await c.Connected().ConfigureAwait(false);
         var type = p.Type ?? Pictures.TypeOf(data);
+        await using var watch = c.IsOwn ? await Agent.Open(machine, null).ConfigureAwait(false) : null;
+        if (watch is not null) await watch.Ask(new Request.Watch()).ConfigureAwait(false);
         var a = await c.Ask<Answer.Sent>(new Request.Copy(type is null ? terminal.Unify(data) : data, type, p.Secret, p.To)).ConfigureAwait(false);
         if (json) Json(a);
+        if (a.Devices == 0 && (await c.Ask<Answer.Status>(new Request.Status()).ConfigureAwait(false)).Paused)
+        {
+            if (p.To.Count > 0 || c.IsOwn) throw new Failure(5, "syncing is paused, so nothing was sent; go on with `syncliko resume`");
+            if (!json && terminal.SayIsTerminal) Say.WriteLine("Syncing is paused, so it's only on this clipboard.");
+            return;
+        }
+        if (a.Devices == 0 && p.To.Count > 0) throw new Failure(5, $"not connected: {string.Join(", ", p.To)}");
         if (a.Devices == 0 && c.IsOwn) throw new Failure(5, "none of your devices is connected");
         if (!json && terminal.SayIsTerminal) Say.WriteLine(a.Devices == 0 ? "Nobody is connected. It's delivered to whoever comes within 2 minutes." : $"Sent to {a.Devices} device{(a.Devices == 1 ? "" : "s")}.");
-        if (c.IsOwn) await Task.Delay(300).ConfigureAwait(false);
+        if (watch is null) return;
+        // This service ends with the command, and big copies are fetched only after they were announced. 200 KB/s is a bad Wi-Fi.
+        var time = Task.Delay(TimeSpan.FromSeconds(5 + data.Length / 200_000));
+        for (var left = a.Devices; left > 0;)
+        {
+            var next = watch.Next();
+            if (await Task.WhenAny(next, time).ConfigureAwait(false) != next) throw new Failure(1, "not all of your devices have confirmed it");
+            if (await next.ConfigureAwait(false) is Answer.Delivered) left--;
+        }
     }
 
     async Task Paste(Agent c, Command.Paste p)

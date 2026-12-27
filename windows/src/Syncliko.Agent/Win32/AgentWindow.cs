@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
 
@@ -14,10 +15,13 @@ sealed unsafe class AgentWindow : MessageWindow
     public const string Name = "Syncliko.Agent";
     const uint IconMessage = PInvoke.WM_APP + 2, IconId = 1;
     const nuint Again = 1;
+    const int QuickPaste = 1;
     const uint ByKeyboard = PInvoke.NIN_SELECT + 1; // NIN_KEYSELECT
 
     public Action<bool> OpenWindow { get; init; } = _ => { };
     public Action<bool> Pause { get; init; } = _ => { };
+    /// <summary>The keys for quick paste, or, with true, the menu: then the list in the window.</summary>
+    public Action<bool> OpenRecent { get; init; } = _ => { };
     public Action<bool> Locked { get; init; } = _ => { };
     /// <summary>Asked to stop.</summary>
     public Action Quit { get; init; } = () => { };
@@ -38,6 +42,25 @@ sealed unsafe class AgentWindow : MessageWindow
         Show();
     });
 
+    /// <summary>Takes these keys in all programs, instead of those before; empty: none. False if another program has them.</summary>
+    public Task<bool> TakeShortcut(string keys)
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Post(() =>
+        {
+            PInvoke.UnregisterHotKey(Window, QuickPaste);
+            if (Client.Shortcut.Parse(keys) is not { } s) { done.SetResult(true); return; }
+            // Holding them down doesn't repeat them.
+            var m = HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+            if (s.Modifiers.HasFlag(Client.Modifiers.Ctrl)) m |= HOT_KEY_MODIFIERS.MOD_CONTROL;
+            if (s.Modifiers.HasFlag(Client.Modifiers.Alt)) m |= HOT_KEY_MODIFIERS.MOD_ALT;
+            if (s.Modifiers.HasFlag(Client.Modifiers.Shift)) m |= HOT_KEY_MODIFIERS.MOD_SHIFT;
+            if (s.Modifiers.HasFlag(Client.Modifiers.Win)) m |= HOT_KEY_MODIFIERS.MOD_WIN;
+            done.SetResult(PInvoke.RegisterHotKey(Window, QuickPaste, m, s.Key)); // the numbers of letters and digits are their characters
+        });
+        return done.Task;
+    }
+
     protected override void Opened()
     {
         _taskbarCreated = PInvoke.RegisterWindowMessage("TaskbarCreated");
@@ -57,6 +80,7 @@ sealed unsafe class AgentWindow : MessageWindow
         switch (message)
         {
             case IconMessage: Pressed((uint)l & 0xffff, (short)w, (short)(w >> 16)); return 0;
+            case PInvoke.WM_HOTKEY: OpenRecent(false); return 0;
             case PInvoke.WM_SETTINGCHANGE when Marshal.PtrToStringUni(l) == "ImmersiveColorSet":
             case PInvoke.WM_DISPLAYCHANGE or PInvoke.WM_DPICHANGED: Show(); return null;
             case PInvoke.WM_WTSSESSION_CHANGE:
@@ -113,11 +137,12 @@ sealed unsafe class AgentWindow : MessageWindow
 
     void ShowMenu(int x, int y)
     {
-        const int open = 1, add = 2, pause = 3, quit = 4;
+        const int open = 1, add = 2, pause = 3, quit = 4, recent = 5;
         var menu = PInvoke.CreatePopupMenu();
         if (menu.IsNull) return;
         void Item(int id, string text, MENU_ITEM_FLAGS flags = 0) { fixed (char* t = text) PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING | flags, (nuint)id, t); }
         Item(open, Words.Open);
+        Item(recent, Words.Recent);
         Item(add, Words.AddDevice);
         Item(pause, Words.Pause, _paused ? MENU_ITEM_FLAGS.MF_CHECKED : 0);
         PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, (PCWSTR)null);
@@ -131,6 +156,7 @@ sealed unsafe class AgentWindow : MessageWindow
         {
             case open: OpenWindow(false); break;
             case add: OpenWindow(true); break;
+            case recent: OpenRecent(true); break;
             case pause: Pause(!_paused); break;
             case quit: Quit(); break;
         }

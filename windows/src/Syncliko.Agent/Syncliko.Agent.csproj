@@ -27,6 +27,7 @@
     <InternalsVisibleTo Include="Syncliko.Agent.Tests" />
     <Compile Include="../Syncliko.Window.Core/QrCode.cs" Link="Cli/QrCode.cs" />
     <Compile Include="../Syncliko.Window.Core/Updates.cs" Link="Desktop/Updates.cs" />
+    <Compile Include="../Syncliko.Window.Core/Shortcut.cs" Link="Desktop/Shortcut.cs" />
     <Compile Include="../Syncliko.Window/UpdateMemory.cs" Link="Win32/UpdateMemory.cs" />
   </ItemGroup>
 </Project>

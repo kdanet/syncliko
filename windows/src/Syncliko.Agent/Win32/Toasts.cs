@@ -19,11 +19,15 @@ sealed unsafe class Toasts : IDisposable
 
     readonly ToastNotifier _notifier;
     readonly uint _registration;
+    readonly Action<string, string> _pressed;
+    /// <summary>The last ones: their events end with the object.</summary>
+    readonly Queue<ToastNotification> _shown = [];
 
     /// <param name="pressed">Id of the notification and key of the button, on any thread.</param>
     /// <exception cref="Exception">Windows doesn't let us.</exception>
     public Toasts(Action<string, string> pressed)
     {
+        _pressed = pressed;
         Register();
         _notifier = ToastNotificationManager.CreateToastNotifier(Id);
         // The buttons of the last run lead nowhere now.
@@ -59,7 +63,15 @@ sealed unsafe class Toasts : IDisposable
         var xml = new XmlDocument();
         xml.LoadXml(Toast.Xml(n));
         // What was offered or asked hours ago is of no use any more.
-        _notifier.Show(new ToastNotification(xml) { Tag = n.Id, ExpirationTime = DateTimeOffset.Now.AddHours(n.Buttons.Count > 0 ? 1 : 24) });
+        var toast = new ToastNotification(xml) { Tag = n.Id, ExpirationTime = DateTimeOffset.Now.AddHours(n.Buttons.Count > 0 ? 1 : 24) };
+        // One that only went to the notification centre can still be answered there.
+        toast.Dismissed += (_, e) => { if (e.Reason == ToastDismissalReason.UserCanceled) _pressed(n.Id, Toast.Dismissed); };
+        lock (_shown)
+        {
+            _shown.Enqueue(toast);
+            if (_shown.Count > 64) _shown.Dequeue();
+        }
+        _notifier.Show(toast);
     }
 
     public void Dispose() => PInvoke.CoRevokeClassObject(_registration);

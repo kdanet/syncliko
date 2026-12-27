@@ -38,6 +38,8 @@ public sealed class MainModel(AgentClient agent, IUi ui) : Observable
     public bool HasDevices => Devices.Count > 0;
     public bool HasOrphans => Orphans.Count > 0;
     public bool HasFiles => Files.Count > 0;
+    /// <summary>One can go by itself.</summary>
+    public bool CanClear => Files.Count(f => f.IsOver) > 1;
 
     public bool Paused { get => _paused; private set { _paused = value; Raise(); Raise(nameof(ShowsPaused)); } } // raised even if unchanged: the button has flipped already
     public string ThisDevice { get => _thisDevice; private set => Set(ref _thisDevice, value); }
@@ -89,12 +91,26 @@ public sealed class MainModel(AgentClient agent, IUi ui) : Observable
             case Failed f: if (!(IsStopped && f.Message == Texts.AgentStopped)) Stop(f.Message); break;
             case Transfer t: Take(t); break;
             case Notice n: Say(Texts.Say(n.Message)); break;
-            case Copied: break;
+            case Copied or RecentChanged: break;
+            case Fine: await RefreshFiles(); await Refresh(); break;
             default: await Refresh(); break; // the first answer, too: by now nothing gets lost
         }
     }
 
     void Stop(string why) { Stopped = Texts.Say(why); Shown = Shown.Stopped; }
+
+    /// <summary>What came or went before the window opened.</summary>
+    async Task RefreshFiles()
+    {
+        if (await agent.Ask(Request.Files()) is not FileList l) return;
+        Sync(Files, l.All, (r, f) => r.Id == f.Id, f => new FileRow(this, f.Id), (r, f) => r.Update(f));
+        Raise(nameof(HasFiles));
+        Raise(nameof(CanClear));
+    }
+
+    /// <summary>Takes a file that is through off the list. It stays where it is.</summary>
+    internal async Task Forget(FileRow f) { if (await Tell(Request.ForgetFiles(f.Id))) await RefreshFiles(); }
+    public async void ClearFiles() { if (await Tell(Request.ForgetFiles())) await RefreshFiles(); }
 
     void Take(Transfer t)
     {
@@ -103,6 +119,7 @@ public sealed class MainModel(AgentClient agent, IUi ui) : Observable
         row.Update(t);
         while (Files.Count > MostFiles && Files.LastOrDefault(f => f.IsOver) is { } old) Files.Remove(old);
         Raise(nameof(HasFiles));
+        Raise(nameof(CanClear));
         Arrange();
     }
 

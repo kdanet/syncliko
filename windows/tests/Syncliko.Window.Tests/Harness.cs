@@ -49,9 +49,10 @@ sealed class FakeAgent : IAsyncDisposable
     readonly Task _loop;
 
     public string Name { get; } = $"syncliko-test-{Guid.NewGuid():N}";
-    /// <summary>Everything asked, except for status and watch.</summary>
+    /// <summary>Everything asked, except for status, files and watch.</summary>
     public ConcurrentQueue<string> Asked { get; } = [];
     public volatile string Status = """{"is":"status","key":"me","name":"PC","port":47833,"paused":false,"limited":false,"networks":[],"devices":[],"orphans":[]}""";
+    public volatile string Files = """{"is":"files","files":[]}""";
     /// <summary>Lines in answer to a line. Null closes the connection.</summary>
     public Func<JsonNode, string[]?> Answer { get; set; } = _ => ["""{"is":"ok"}"""];
     /// <summary>Connections closed by the other side after pair or join.</summary>
@@ -100,6 +101,7 @@ sealed class FakeAgent : IAsyncDisposable
                 var what = (string)ask["do"]!;
                 pairs |= what is "pair" or "join";
                 if (what == "status") { await Write(s, Status); continue; }
+                if (what == "files") { await Write(s, Files); continue; }
                 if (what == "watch") { lock (_watchers) _watchers.Add(s); await Write(s, """{"is":"ok"}"""); continue; }
                 Asked.Enqueue(line);
                 if (Answer(ask) is not { } lines) { s.Dispose(); return; }
@@ -133,6 +135,8 @@ sealed class FakeUi : IUi
     public Task<Removal> AskRemoval(string device) => Task.FromResult(How);
     public Task<bool> AskMine(IReadOnlyList<MineRow> rows) { Offered = [.. rows.Select(r => (r.Name, r.Note, r.IsMine))]; Tick(rows); return Task.FromResult(MineYes); }
     public Task<IReadOnlyList<string>> PickFiles(string device) => Task.FromResult(Files);
+    public string? Folder;
+    public Task<string?> PickFolder(string device) => Task.FromResult(Folder);
     public Task<bool> Verify(string reason) { Reasons.Add(reason); return Task.FromResult(Verified); }
     public void ShowInFolder(string path) => Shown = path;
     public void OpenPage(Uri page) => Page = page;

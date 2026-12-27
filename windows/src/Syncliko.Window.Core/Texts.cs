@@ -42,7 +42,7 @@ public static partial class Texts
     public static string StopSharing => T("Don’t share from here", "Не делиться отсюда");
     public static string ShareAgain => T("Share again", "Снова делиться");
     public static string RemoveMenu => T("Remove…", "Удалить…");
-    public static string NoFolders => T("Folders can’t be sent yet. Pack them first.", "Папки пока не отправляются. Сначала упакуйте их.");
+    public static string SendFolder => T("Send a folder…", "Отправить папку…");
     public static string SendTo(string name) => T($"Send to {name}", $"Отправить на {name}");
 
     public static string Ago(long seen, long now)
@@ -72,11 +72,15 @@ public static partial class Texts
 
     // Files
     public static string Files => T("Files", "Файлы");
-    public static string Sent => T("Sent", "Отправлен");
-    public static string Received => T("Received", "Получен");
+    public static string SentTo(string device) => T($"Sent to {device}", $"Отправлен на {device}");
+    public static string ReceivedFrom(string device) => T($"From {device}", $"С {device}");
+    public static string FilePreparing => T("Packing the folder…", "Упаковываем папку…");
     public static string FileFailed(string why) => $"{T("Failed", "Не удалось")}: {why}";
     public static string FileAsking => T("A server wants to send it", "Его хочет прислать сервер");
-    public static string FileWaiting => T("Waiting for the device", "Ждёт устройство");
+    public static string FileWaiting(string device) => T($"Waiting for {device}", $"Ждёт {device}");
+    public static string SendAgain => T("Send again", "Отправить снова");
+    public static string RemoveFromList => T("Remove from the list", "Убрать из списка");
+    public static string Clear => T("Clear", "Очистить");
     public static string Accept => T("Accept", "Принять");
     public static string Cancel => T("Cancel", "Отмена");
     public static string ShowInFolder => T("Show in folder", "Показать в папке");
@@ -91,6 +95,47 @@ public static partial class Texts
     }
 
     internal static CultureInfo Culture => CultureInfo.GetCultureInfo(Russian ? "ru" : "en");
+
+    // Recent
+    public static string Recent => T("Recent", "Недавние");
+    public static string SearchClips => T("Search clips", "Поиск по скопированному");
+    public static string ClearNote => T("Clear everything except pinned clips", "Очистить всё, кроме закреплённого");
+    public static string Undo => T("Undo", "Вернуть");
+    public static string Undoable(long n) => T($"Removed: {n}", $"Удалено: {n}");
+    public static string Hidden => T("Password or code", "Пароль или код");
+    public static string BlankText => T("Blank text", "Пустой текст");
+    public static string ImageOf(string size) => T($"Image · {size}", $"Картинка · {size}");
+    public static string FromAt(string device, string when) => T($"From {device} · {when}", $"С {device} · {when}");
+    public static string ToAt(string device, string when) => T($"To {device} · {when}", $"На {device} · {when}");
+    public static string CopyAgain => T("Copy", "Скопировать");
+    public static string PasteIt => T("Paste", "Вставить");
+    public static string CopyOnly => T("Copy without pasting", "Скопировать, не вставляя");
+    public static string Pin => T("Pin", "Закрепить");
+    public static string Unpin => T("Unpin", "Открепить");
+    public static string Delete => T("Delete", "Удалить");
+    public static string ShowSecret => T("Show", "Показать");
+    public static string HideSecret => T("Hide", "Скрыть");
+    public static string OpenLink => T("Open the link", "Открыть ссылку");
+    public static string Preview => T("Preview", "Просмотр");
+    public static string WithKeys(string what, string keys) => $"{what} ({keys})";
+    public static string Pinned => T("Pinned", "Закреплено");
+    public static string NothingFound => T("Nothing found", "Ничего не найдено");
+    public static string RecentEmpty => T("Copy something on any of your devices and it shows up here.", "Скопируйте что-нибудь на любом устройстве, и оно появится здесь.");
+    public static string RecentOff => T("Recent is off. Copies still sync; they just aren’t kept here.", "Недавние выключены. Копии по-прежнему передаются, но здесь не сохраняются.");
+    public static string RecentAlone => T("No device is paired, so new copies don’t show up here.", "Нет сопряжённых устройств, поэтому новые копии здесь не появляются.");
+    public static string RecentPaused => T("Syncing is paused, so new copies don’t show up here.", "Синхронизация приостановлена, поэтому новые копии здесь не появляются.");
+    public static string OnlyBeginning => T("Only the beginning is shown", "Показано только начало");
+    public static string Characters(long n) => T($"Characters: {n.ToString("N0", Culture)}", $"Символов: {n.ToString("N0", Culture)}");
+
+    /// <summary>When something was copied.</summary>
+    public static string When(long at, long now) => (Math.Max(0, now - at) / 60_000) switch
+    {
+        0 => T("just now", "только что"),
+        < 60 and var m => T($"{m} min ago", $"{m} мин назад"),
+        < 1440 and var m => T($"{m / 60} h ago", $"{m / 60} ч назад"),
+        < 2880 => T("yesterday", "вчера"),
+        var m => T($"{m / 1440} days ago", $"{m / 1440} дн. назад"),
+    };
 
     // Removing
     public static string RemoveTitle(string name) => T($"Remove {name}?", $"Удалить {name}?");
@@ -144,6 +189,15 @@ public static partial class Texts
     public static string Autostart => T("Start with Windows", "Запускать вместе с Windows");
     public static string AutostartNote => T("Without it the clipboard is shared only while Syncliko runs.", "Иначе буфер общий, только пока Syncliko запущен.");
     public static string AutostartFailed => T("Windows didn’t allow the change.", "Windows не разрешила это изменить.");
+    public static string KeepInRecent => T("Keep in Recent", "Хранить в недавних");
+    public static string KeepNote => T("Pinned clips stay in any case. They are kept only on this computer, passwords included.", "Закреплённое остаётся в любом случае. Всё хранится только на этом компьютере, пароли тоже.");
+    public static string Clips(int n) => n == 0 ? T("Nothing", "Ничего") : T($"{n} clips", $"{n} копий");
+    public static string HidePasswords => T("Hide passwords", "Скрывать пароли");
+    public static string HidePasswordsNote => T("Copies a password manager marks as secret show as “Password or code” until you reveal them.", "Копии, которые менеджер паролей пометил секретными, видны как «Пароль или код», пока вы их не откроете.");
+    public static string QuickPaste => T("Quick paste", "Быстрая вставка");
+    public static string QuickPasteNote => T("Opens your recent clips over any program and pastes the one you pick. Hold the keys and press the letter again to go down the list.", "Открывает недавние копии поверх любой программы и вставляет выбранную. Не отпуская клавиш, нажимайте букву ещё раз, чтобы идти вниз по списку.");
+    public static string ShortcutRefused => T("Another program uses these keys. Choose others.", "Эти клавиши заняла другая программа. Выберите другие.");
+    public static string ShortcutOff => T("Off", "Выключено");
     public static string Network => T("Network", "Сеть");
     public static string Leave => T("Leave the network", "Выйти из сети");
     public static string LeaveMenu => T("Leave…", "Выйти…");
@@ -209,6 +263,8 @@ public static partial class Texts
         "failed" => T("the other device gave up", "другое устройство прервало передачу"),
         "interrupted" => T("interrupted", "передача прервалась"),
         "the file changed" => T("the file changed on the way", "файл изменился во время передачи"),
+        "the folder can't be packed" => T("the folder can’t be packed", "папку не удалось упаковать"),
+        "it isn't there any more" => T("It isn’t there any more.", "Этого уже нет."),
         "the file arrived damaged" => T("the file arrived damaged", "файл пришёл повреждённым"),
         "the device was removed" => T("the device was removed", "устройство удалено"),
         null => null,

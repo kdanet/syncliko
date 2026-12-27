@@ -1,0 +1,110 @@
+<UserControl
+    x:Class="Syncliko.Ui.RecentView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Syncliko.Client"
+    xmlns:ui="using:Syncliko.Ui"
+    PreviewKeyDown="OnKey">
+    <UserControl.Resources>
+        <DataTemplate x:Key="ClipTemplate" x:DataType="c:ClipRow">
+            <Grid MinHeight="52" Padding="0,6" AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" Background="Transparent" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                <Grid.ContextFlyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Click="{x:Bind Take}" Text="{x:Bind TakeText}" />
+                        <MenuFlyoutItem Click="{x:Bind CopyOnly}" Text="{x:Bind c:Texts.CopyOnly}" Visibility="{x:Bind IsPanel}" />
+                        <MenuFlyoutItem Click="{x:Bind Open}" Text="{x:Bind c:Texts.OpenLink}" Visibility="{x:Bind CanOpen, Mode=OneWay}" />
+                        <MenuFlyoutItem Click="{x:Bind Reveal}" Text="{x:Bind RevealText, Mode=OneWay}" Visibility="{x:Bind IsSecret, Mode=OneWay}" />
+                        <MenuFlyoutItem Click="{x:Bind Pin}" Text="{x:Bind PinText, Mode=OneWay}" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="{x:Bind Delete}" Text="{x:Bind c:Texts.Delete}" />
+                    </MenuFlyout>
+                </Grid.ContextFlyout>
+                <!-- Only repeats what the text says. -->
+                <Border Width="36" Height="36" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="{ThemeResource ControlCornerRadius}">
+                    <Grid>
+                        <FontIcon FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="{x:Bind Glyph, Mode=OneWay}" Visibility="{x:Bind HasGlyph, Mode=OneWay}" />
+                        <Image AutomationProperties.AccessibilityView="Raw" Source="{x:Bind ui:ClipPictures.Small(Thumbnail), Mode=OneWay}" Stretch="UniformToFill" />
+                    </Grid>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock MaxLines="{x:Bind Lines}" Text="{x:Bind Title, Mode=OneWay}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon AutomationProperties.Name="{x:Bind c:Texts.Pinned}" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE840;" Visibility="{x:Bind IsPinned, Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource Note}" Text="{x:Bind Note, Mode=OneWay}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal">
+                    <FontIcon AutomationProperties.LiveSetting="Assertive" AutomationProperties.Name="{x:Bind c:Texts.Copied}" FontSize="16" Foreground="{ThemeResource SystemFillColorSuccessBrush}" Glyph="&#xE73E;" Visibility="{x:Bind IsCopied, Mode=OneWay}" />
+                    <TextBlock Margin="0,0,4,0" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Style="{StaticResource Note}" Text="{x:Bind Keys, Mode=OneWay}" Visibility="{x:Bind ShowsKeys, Mode=OneWay}" />
+                    <StackPanel Orientation="Horizontal" Visibility="{x:Bind ShowsActions, Mode=OneWay}">
+                        <Button AllowFocusOnInteraction="False" AutomationProperties.HelpText="{x:Bind Note, Mode=OneWay}" AutomationProperties.Name="{x:Bind RevealText, Mode=OneWay}" Click="{x:Bind Reveal}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind RevealText, Mode=OneWay}" Visibility="{x:Bind IsSecret, Mode=OneWay}">
+                            <FontIcon FontSize="16" Glyph="{x:Bind ui:RecentView.EyeGlyph(IsHidden), Mode=OneWay}" />
+                        </Button>
+                        <Button AllowFocusOnInteraction="False" AutomationProperties.HelpText="{x:Bind Title, Mode=OneWay}" AutomationProperties.Name="{x:Bind c:Texts.OpenLink}" Click="{x:Bind Open}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind c:Texts.OpenLink}" Visibility="{x:Bind CanOpen, Mode=OneWay}">
+                            <FontIcon FontSize="16" Glyph="&#xE8A7;" />
+                        </Button>
+                        <Button AllowFocusOnInteraction="False" AutomationProperties.HelpText="{x:Bind Title, Mode=OneWay}" AutomationProperties.Name="{x:Bind PinText, Mode=OneWay}" Click="{x:Bind Pin}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind PinTip, Mode=OneWay}">
+                            <FontIcon FontSize="16" Glyph="{x:Bind ui:RecentView.PinGlyph(IsPinned), Mode=OneWay}" />
+                        </Button>
+                        <Button AllowFocusOnInteraction="False" AutomationProperties.HelpText="{x:Bind Title, Mode=OneWay}" AutomationProperties.Name="{x:Bind c:Texts.Delete}" Click="{x:Bind Delete}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind DeleteTip}">
+                            <FontIcon FontSize="16" Glyph="&#xE74D;" />
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid ColumnDefinitions="*,Auto">
+        <Grid RowDefinitions="Auto,*,Auto">
+            <Grid x:Name="Top" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox x:Name="Search" AutomationProperties.Name="{x:Bind c:Texts.SearchClips}" IsSpellCheckEnabled="False" PlaceholderText="{x:Bind c:Texts.SearchClips}" Text="{x:Bind Model.Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <ToggleButton x:Name="PreviewButton" Grid.Column="1" Width="36" Height="32" Padding="0" AllowFocusOnInteraction="False" AutomationProperties.Name="{x:Bind c:Texts.Preview}" Click="OnPreview" IsChecked="{x:Bind Checked(Model.ShowsPreview), Mode=OneWay}" ToolTipService.ToolTip="{x:Bind c:Texts.WithKeys(c:Texts.Preview, 'Ctrl+Y')}" Visibility="{x:Bind Model.IsPanel}">
+                    <FontIcon FontSize="16" Glyph="&#xE8A0;" />
+                </ToggleButton>
+            </Grid>
+            <ListView
+                x:Name="List"
+                Grid.Row="1"
+                AutomationProperties.Name="{x:Bind c:Texts.Recent}"
+                IsItemClickEnabled="True"
+                ItemClick="OnClip"
+                ItemTemplate="{StaticResource ClipTemplate}"
+                ItemsSource="{x:Bind Model.Clips}"
+                SelectionChanged="OnSelected">
+                <ListView.ItemContainerStyle>
+                    <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="AllowFocusOnInteraction" Value="False" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+            </ListView>
+            <StackPanel Grid.Row="1" MaxWidth="360" Margin="24" VerticalAlignment="Center" Spacing="12" Visibility="{x:Bind Model.IsEmpty, Mode=OneWay}">
+                <FontIcon HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Glyph="&#xE81C;" />
+                <TextBlock HorizontalAlignment="Center" AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Model.EmptyText, Mode=OneWay}" TextAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+            <Grid x:Name="Bottom" Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12" Visibility="{x:Bind Model.HasFooter, Mode=OneWay}">
+                <TextBlock VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" Text="{x:Bind Model.Footnote, Mode=OneWay}" />
+                <TextBlock Grid.Column="1" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" Text="{x:Bind Model.UndoText, Mode=OneWay}" Visibility="{x:Bind Model.CanUndo, Mode=OneWay}" />
+                <Button Grid.Column="2" AllowFocusOnInteraction="False" Click="{x:Bind Model.Undo}" Content="{x:Bind c:Texts.Undo}" ToolTipService.ToolTip="{x:Bind c:Texts.WithKeys(c:Texts.Undo, 'Ctrl+Z')}" Visibility="{x:Bind Model.CanUndo, Mode=OneWay}" />
+            </Grid>
+        </Grid>
+
+        <Grid Grid.Column="1" Width="360" AutomationProperties.Name="{x:Bind c:Texts.Preview}" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1,0,0,0" RowDefinitions="*,Auto" Visibility="{x:Bind Model.ShowsPreview, Mode=OneWay}">
+            <ScrollViewer Padding="16">
+                <StackPanel Spacing="12">
+                    <TextBlock IsTextSelectionEnabled="False" Text="{x:Bind Model.PreviewText, Mode=OneWay}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.OnlyBeginning}" Visibility="{x:Bind Model.IsPreviewCut, Mode=OneWay}" />
+                    <!-- Read in the size of this place, or its own if it is smaller. -->
+                    <Image AutomationProperties.AccessibilityView="Raw" Source="{x:Bind ui:ClipPictures.Large(Model.PreviewImage), Mode=OneWay}" Stretch="None" />
+                </StackPanel>
+            </ScrollViewer>
+            <StackPanel VerticalAlignment="Center" Spacing="12" Visibility="{x:Bind Model.IsPreviewHidden, Mode=OneWay}">
+                <FontIcon AutomationProperties.AccessibilityView="Raw" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Glyph="&#xE8D7;" />
+                <TextBlock HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind c:Texts.Hidden}" />
+                <Button HorizontalAlignment="Center" AllowFocusOnInteraction="False" Click="OnReveal" Content="{x:Bind c:Texts.ShowSecret}" />
+            </StackPanel>
+            <TextBlock Grid.Row="1" Margin="16,8,16,12" Style="{StaticResource Note}" Text="{x:Bind Model.PreviewNote, Mode=OneWay}" />
+        </Grid>
+    </Grid>
+</UserControl>

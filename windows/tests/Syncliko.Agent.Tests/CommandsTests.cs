@@ -90,6 +90,12 @@ public class CommandsTests
         await mac.Good("copy", Utf8("from a command"));
         await pc.Until("the clip", _ => pc.Node.CurrentAsync().Result?.Text == "from a command");
         await pc.Until("gone again", s => s.Devices.All(d => !d.IsConnected));
+        // A big one is fetched only after it was announced
+        var big = Utf8(new string('x', 6_000_000));
+        await mac.Good("copy", big);
+        Assert.Equal(big, (await pc.Node.CurrentAsync())!.Content);
+        await pc.Until("gone again", s => s.Devices.All(d => !d.IsConnected));
+        Assert.Equal((5, "syncliko: not connected: mac"), await pc.Do("copy --to mac", Utf8("x")) is var to ? (to.Code, to.Said.Trim()) : default);
         await pc.Good("copy", Utf8("for a command"));
         Assert.Equal("for a command", await mac.Good("paste"));
         await pc.Until("gone again", s => s.Devices.All(d => !d.IsConnected));

@@ -40,7 +40,7 @@ public class ApiTests
         Assert.Equal(new Compare("482 913", "Pixel", 3, true, false), Answer.Parse("""{"is":"compare","digits":"482 913","name":"Pixel","os":"android","devices":3,"adds":true,"limited":false}"""));
         Assert.Equal(new Paired("Pixel"), Answer.Parse("""{"is":"done","name":"Pixel"}"""));
         Assert.Equal(["k", "Mac"], Assert.IsType<Nearby>(Answer.Parse("""{"is":"nearby","devices":[["k","Mac"]]}""")).Devices.Single());
-        Assert.Equal(new Transfer("1", "a.txt", "moving") { Bytes = 5, Sending = true }, Answer.Parse("""{"is":"file","id":"1","peer":"k","name":"a.txt","size":null,"bytes":5,"sending":true,"state":"moving","path":null,"error":null}"""));
+        Assert.Equal(new Transfer("1", "a.txt", "moving") { Bytes = 5, Sending = true, Peer = "k", PeerName = "Mac" }, Answer.Parse("""{"is":"file","id":"1","peer":"k","peerName":"Mac","name":"a.txt","size":null,"bytes":5,"sending":true,"state":"moving","path":null,"error":null}"""));
         Assert.IsType<Copied>(Answer.Parse("""{"is":"clip","id":"1","kind":"text","mime":"text/plain","secret":false,"copiedAt":1,"from":"Mac","data":"YQ==","apply":true}"""));
         Assert.Equal(typeof(Answer), Answer.Parse("""{"is":"somethingNew","a":1}""")!.GetType());
         foreach (var bad in new[] { "", "{", "[]", "1", "{}", """{"is":1}""", """{"is":"error"}""" }) Assert.Null(Answer.Parse(bad));

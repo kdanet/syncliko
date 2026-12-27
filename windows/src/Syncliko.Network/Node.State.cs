@@ -89,11 +89,13 @@ public sealed partial class Node
         public bool Once;
     }
 
-    sealed class Seen(Found found) { public Found Found = found; public Key? Key; public long Tried; }
+    sealed class Seen(Found found) { public Found Found = found; public Key? Key; public long Tried; public int Tries; }
 
     readonly NodeOptions _options;
     readonly Store _store;
     readonly IIdentity _identity;
+    /// The port the others know, or 0: any.
+    readonly int _wanted;
     readonly Key _me;
     readonly Tls _tls;
     readonly IDiscovery? _discovery;
@@ -122,7 +124,13 @@ public sealed partial class Node
     readonly List<(Clip Clip, List<Hash> Nets)> _kept = [];
     readonly List<string> _seen = [];
     Fetch? _fetch;
-    readonly HashSet<Key> _asked = [];
+    /// Servers whose question waits for the user, and since when.
+    readonly Dictionary<Key, long> _asked = [];
+    /// Servers that needn't ask until then.
+    readonly Dictionary<Key, long> _givenUntil = [];
+    /// Those who haven't answered our own question yet.
+    readonly HashSet<Key> _questioned = [];
+    long _questionedAt;
     readonly Dictionary<Key, Files> _files = [];
     readonly Dictionary<string, Seen> _found = [];
     List<IPAddress> _addresses = Addresses.Mine();
@@ -144,8 +152,10 @@ public sealed partial class Node
         var last = store.Known.Values.Select(k => (long)k.Seen).DefaultIfEmpty().Max();
         if (last != 0 && Clock.Wall() - last > 3_600_000) _holdUntil = Clock.Running() + 3_000;
         _listener = Bind(options, store.Port);
-        Port = ((IPEndPoint)_listener.LocalEndPoint!).Port;
-        if (store.Port == Port) return;
+        _port = ((IPEndPoint)_listener.LocalEndPoint!).Port;
+        _wanted = options.Port ?? store.Port ?? Port;
+        // Not one that only fills in for ours.
+        if (store.Port == Port || store.Port is not null && Port != _wanted) return;
         store.Port = Port;
         try { store.Save(); }
         catch { _listener.Dispose(); throw; }
@@ -270,7 +280,8 @@ public sealed partial class Node
         var spread = new List<(Hash Net, Hash Id)>();
         for (var i = 0; i < _store.Networks.Count; i++)
         {
-            if (!keys.Any(k => _store.Networks[i].View.RoleOf(k) is not null)) continue;
+            // Also where somebody else put us out: it may have been the thief. A network we left is no longer our business.
+            if (!keys.Any(k => _store.Networks[i].View.RoleOf(k) is not null) || _store.Networks[i].View.HasLeft(_me)) continue;
             var n = _store.Networks[i].Copy();
             try
             {
@@ -334,6 +345,6 @@ public sealed partial class Node
     void Reported(Transfer t)
     {
         if (t.State is FileState.Done or FileState.Failed && _files.TryGetValue(t.Peer, out var f)) f.Ended(t, WireTo(t.Peer));
-        Emit(new Event.File(t));
+        Emit(new Event.File(t with { PeerName = NameOf(t.Peer), At = Clock.Wall() }));
     }
 }

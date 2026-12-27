@@ -26,6 +26,12 @@ clipboard of a PC in use unless `SYNCLIKO_DESKTOP=1` is set. `tools/xaml-on-linu
 `tests/try-installer.ps1` installs Syncliko, uses it, takes pictures of the screen and uninstalls it again. It changes the clipboard and the settings
 of the machine, so it's for CI or a virtual machine.
 
+## Recent and quick paste
+
+The agent keeps what was copied lately (`Service/Recent.cs`, the same rules as on the Mac) in `%LOCALAPPDATA%\Syncliko\recent`, which only the user can read. It also has the shortcut,
+Win+Alt+V unless another one is chosen, and presses Ctrl+V. The panel is a window of `SynclikoWindow.exe` that only hides after the first time and goes for good after half an hour without
+use. A program that runs as administrator doesn't take keys from Syncliko; the clip is on the clipboard then, and a notification says so.
+
 ## State
 
 In beta. The tests run on Windows Server and Windows 11 in CI. Nobody has worked with it on a real PC yet: Bonjour between computers, sleep and

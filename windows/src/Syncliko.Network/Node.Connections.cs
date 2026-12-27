@@ -82,8 +82,11 @@ public sealed partial class Node
     void Discovered(Found f)
     {
         if (f.Instance == _instance || f.Port is <= 0 or > 65535) return;
-        if (!_found.TryGetValue(f.Instance, out var seen)) _found[f.Instance] = seen = new Seen(f);
-        seen.Found = f;
+        var isNew = !_found.TryGetValue(f.Instance, out var seen);
+        if (seen is null) _found[f.Instance] = seen = new Seen(f);
+        // The system repeats itself, sometimes with a part of the addresses only. That mustn't wake a device that said it sleeps.
+        var isNews = isNew || seen.Found.Port != f.Port || !seen.Found.Text.OrderBy(t => t.Key, StringComparer.Ordinal).SequenceEqual(f.Text.OrderBy(t => t.Key, StringComparer.Ordinal)) || f.Addresses.Except(seen.Found.Addresses).Any();
+        if (isNews) (seen.Found, seen.Tries) = (f, 0);
         var nets = MyNetworks.Select(n => n.Id).Where(n => f.Tags.Contains(Discovery.Tag(n, f.Instance))).ToList();
         var places = f.Addresses.Where(a => !Addresses.IsLinkLocal(a)).Select(a => Addresses.At(a, f.Port)).ToList();
         if (nets.Count == 0 || places.Count == 0) return;
@@ -93,11 +96,11 @@ public sealed partial class Node
             var known = _store.Of(key).Endpoints;
             foreach (var p in places) if (!known.Contains(p)) known.Insert(0, p);
             if (known.Count > 8) known.RemoveRange(8, known.Count - 8);
-            if (_calling.TryGetValue(key, out var d)) (d.IsAsleep, d.Wait, d.Next) = (false, 0, Math.Min(d.Next, now + 500));
+            if (isNews && _calling.TryGetValue(key, out var d)) (d.IsAsleep, d.Wait, d.Next) = (false, 0, Math.Min(d.Next, now + 500));
         }
-        else if (seen.Tried == 0 || now - seen.Tried > 5_000)
+        else if (seen.Tried == 0 || now - seen.Tried > 5_000 && (isNews || seen.Tries < 5))
         {
-            seen.Tried = now;
+            (seen.Tried, seen.Tries) = (now, seen.Tries + 1);
             DialFound(f.Instance, nets, places);
         }
     }
@@ -122,17 +125,12 @@ public sealed partial class Node
             case ErrorMessage e when c.Phase != Phase.Up:
                 // It never got our yes, so there's nothing to go back for.
                 if (e.Code == "unauthorized" && Promised(c.Peer) is { } net)
-                {
-                    _store.Of(c.Peer).Promised = null;
-                    _store.Networks.RemoveAll(n => n.Id == net && n.Count == 0);
-                    Save();
-                    Fail(PairError.Lost);
-                }
+                    ForgetPromise(c.Peer, net);
                 if (e.Code == "busy" && _calling.TryGetValue(c.Peer, out var d)) d.Next = Clock.Running() + 5_000;
                 Drop(c);
                 return;
             case ErrorMessage { Code: "gone" }: FetchElsewhere(c); return;
-            case ErrorMessage { Code: "rejected" } e: Emit(new Event.Problem(e.Message)); return;
+            case ErrorMessage { Code: "rejected" } e: Refused(c, e.Message); return;
             case ErrorMessage or Pong: return;
         }
         if (c.Phase != Phase.Up) { Drop(c); return; } // not a member yet
@@ -149,6 +147,15 @@ public sealed partial class Node
         }
     }
 
+    /// Otherwise we would call there for ever.
+    void ForgetPromise(Key key, Hash net)
+    {
+        _store.Of(key).Promised = null;
+        _store.Networks.RemoveAll(n => n.Id == net && !n.View.Knows(_me));
+        Save();
+        Fail(PairError.Lost);
+    }
+
     void Drop(Conn c) { c.Wire.Close(); Closed(c); }
 
     void Closed(Conn c)
@@ -159,6 +166,8 @@ public sealed partial class Node
         _conns.Remove(c);
         FetchElsewhere(c);
         _asked.Remove(c.Peer);
+        if (c.Phase == Phase.Up) _lastContact = Math.Max(_lastContact, c.Wire.Heard);
+        if (Up(c.Peer) is null) Refused(c, "declined");
         if (c.Phase != Phase.Up) { if (c.Dialled) Pause(c.Peer); return; }
         if (_store.Known.TryGetValue(c.Peer, out var k)) k.Seen = (ulong)Clock.Wall();
         if (Up(c.Peer) is not null) return;
@@ -360,7 +369,8 @@ public sealed partial class Node
             if (c.Probe == 0) c.Probe = now;
             c.Wire.Send(new Ping { T = (ulong)Clock.Wall() });
         }
-        if (_lastContact != 0 && now - _lastContact > 3_600_000) _holdUntil = now + 3_000;
+        var last = AllUp.Select(c => c.Wire.Heard).Append(_lastContact).Max();
+        if (last != 0 && now - last > 3_600_000) _holdUntil = now + 3_000;
     }
 
     void Tick(long now)

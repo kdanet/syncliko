@@ -34,14 +34,26 @@ sealed class Service : IAsyncDisposable
     readonly IIdentity _identity;
     readonly IDiscovery? _discovery;
     readonly CancellationTokenSource _stop = new();
-    readonly Task _accepting;
+    readonly Task _accepting, _following;
     readonly ConcurrentDictionary<Stream, Task> _talks = [];
+    readonly Options _options;
+    /// <summary>Folders on their way: how to stop packing one, and the zip that goes when it is through.</summary>
+    readonly ConcurrentDictionary<string, (CancellationTokenSource Stop, string Zip)> _packed = [];
+    readonly string _outgoing;
 
     public Node Node { get; }
+    public Recent Recent { get; }
+    public FileList Files { get; }
+    /// <summary>Clipboard and notifications, if this service has a desktop.</summary>
+    public Desktop? Desktop { get; set; }
 
-    Service(Machine machine, IIdentity identity, IDiscovery? discovery, Node node, NamedPipeServerStream pipe)
+    Service(Machine machine, Options options, IIdentity identity, IDiscovery? discovery, Node node, NamedPipeServerStream pipe)
     {
-        (_machine, _identity, _discovery, Node) = (machine, identity, discovery, node);
+        (_machine, _options, _identity, _discovery, Node) = (machine, options, identity, discovery, node);
+        (Recent, Files, _outgoing) = (new Recent(machine.Folder), new FileList(machine.Folder), Path.Combine(machine.Folder, "outgoing"));
+        try { if (Directory.Exists(_outgoing)) Directory.Delete(_outgoing, recursive: true); } // left over from last time
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        _following = Follow(node.Subscribe());
         _accepting = Accept(pipe);
     }
 
@@ -61,7 +73,7 @@ sealed class Service : IAsyncDisposable
             {
                 Folder = machine.Folder, Received = machine.Received, Name = options.Name, Port = options.Port, Headless = options.Headless, Version = Version, Arrived = machine.Arrived,
             }, identity, discovery).ConfigureAwait(false);
-            return new Service(machine, identity, discovery, node, pipe);
+            return new Service(machine, options, identity, discovery, node, pipe);
         }
         catch { identity?.Dispose(); await pipe.DisposeAsync().ConfigureAwait(false); throw; }
     }
@@ -113,14 +125,150 @@ sealed class Service : IAsyncDisposable
     {
         if (_stop.IsCancellationRequested) return;
         await _stop.CancelAsync().ConfigureAwait(false);
+        foreach (var p in _packed.Values) p.Stop.Cancel();
         await Node.DisposeAsync().ConfigureAwait(false);
         await _accepting.ConfigureAwait(false);
+        await _following.ConfigureAwait(false);
         // Whoever waits for an answer hears "stopped"; the others are cut off. While one of them is there, the name of the pipe stays taken.
         var talks = Task.WhenAll(_talks.Values);
         await Task.WhenAny(talks, Task.Delay(200)).ConfigureAwait(false);
         foreach (var s in _talks.Keys) await s.DisposeAsync().ConfigureAwait(false);
         await Task.WhenAny(talks, Task.Delay(1_000)).ConfigureAwait(false);
         _identity.Dispose();
+    }
+
+    // ---- what is remembered
+
+    /// <summary>Keeps what the events tell.</summary>
+    async Task Follow(Subscription events)
+    {
+        await foreach (var e in events.All().ConfigureAwait(false))
+        {
+            try
+            {
+                switch (e)
+                {
+                    case Event.Received r: await Remember(r.Clip, Clock.Wall(), sent: false, r.From).ConfigureAwait(false); break;
+                    case Event.File { Transfer: var t }:
+                        Files.Put(Item(t));
+                        if (t.State is FileState.Done or FileState.Failed) Unpack(t.Id);
+                        break;
+                }
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or ObjectDisposedException) { Console.Error.WriteLine($"syncliko: {x.Message}"); }
+        }
+    }
+
+    async Task Remember(Clip clip, long at, bool sent, string? peer)
+    {
+        var s = await Node.StatusAsync().ConfigureAwait(false);
+        // A server keeps nothing: it only gets what is meant for a program there.
+        if (_options.Headless || s.IsLimited || s.IsPaused || s.Devices.Count == 0) return;
+        Recent.Add(clip, at, sent, peer);
+        Node.Tell(new Answer.RecentChanged());
+    }
+
+    /// <summary>Something was copied here. Goes to all other devices, or to `only` these, and is remembered.</summary>
+    /// <param name="place">Since when it is the current one, see <see cref="Node.Copying"/>.</param>
+    /// <param name="isHere">It is on the clipboard here already.</param>
+    /// <returns>To how many it went.</returns>
+    public async Task<int> Copy(Clip clip, IReadOnlyCollection<Key>? only = null, LocalCopy? place = null, bool isHere = false)
+    {
+        var (isForAll, at) = (only is null or { Count: 0 }, Clock.Wall());
+        if (isForAll && !isHere) Desktop?.Put(clip);
+        var before = await Node.StatusAsync().ConfigureAwait(false);
+        var sent = await Node.CopyAsync(clip, only, place).ConfigureAwait(false);
+        var to = string.Join(", ", before.Devices.Where(d => d.IsConnected && !d.IsOff && (isForAll ? !d.IsLimited : only!.Contains(d.Key))).Select(d => d.Name));
+        if (isForAll || sent > 0) await Remember(clip, at, sent: true, to.Length > 0 ? to : null).ConfigureAwait(false);
+        return sent;
+    }
+
+    /// <summary>Copies something from Recent once more. False: it is gone.</summary>
+    async Task<bool> Pick(string id, bool paste)
+    {
+        if (Recent.Read(id) is not var (e, content)) return false;
+        var clip = e.Kind == "image" ? Clip.OfImage(e.Mime, content, e.Secret) : Clip.OfText(Encoding.UTF8.GetString(content), e.Secret);
+        var written = Desktop?.PutNow(clip);
+        await Copy(clip, isHere: true).ConfigureAwait(false);
+        if (written is not null && await written.ConfigureAwait(false) && paste) await Desktop!.Paste().ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Something changed in Recent. What was removed goes for good a little later.</summary>
+    void RecentChanged()
+    {
+        Node.Tell(new Answer.RecentChanged());
+        if (Recent.Removed == 0) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay((int)Recent.Undoable + 200, _stop.Token).ConfigureAwait(false);
+            if (Recent.Expire()) Node.Tell(new Answer.RecentChanged());
+        });
+    }
+
+    async Task<Answer> Look(string? search, CancellationToken stop)
+    {
+        var s = await Node.StatusAsync().ConfigureAwait(false);
+        var hides = Recent.Hides;
+        // Long texts are read from the disk, and there can be a hundred of them.
+        var found = await Task.Run(() => Recent.Search(search ?? "", stop), stop).ConfigureAwait(false);
+        var clips = found.Select(f => f.Entry is var e ? new RecentClip(e.Id, e.Kind, e.Mime, e.Secret, e.Size, e.At, e.Sent, e.Pinned, hides && e.Secret ? "" : e.Preview, Recent.FileOf(e), e.Peer, f.Excerpt) : null!);
+        return new Answer.Recent([.. clips], Recent.Limit, hides, Recent.Shortcut, Desktop?.IsShortcutRefused == true, Recent.Removed, s.IsPaused, s.Devices.Count == 0);
+    }
+
+    // ---- files
+
+    static string StateOf(FileState s) => s.ToString().ToLowerInvariant();
+
+    static FileItem Item(Transfer t) => new()
+    {
+        Id = t.Id, Peer = t.Peer.ToString(), PeerName = t.PeerName, Name = t.Name, Size = t.Size, Bytes = t.Bytes, Sending = t.Sending, State = StateOf(t.State), Path = t.Path, Error = t.Error, At = t.At,
+    };
+
+    static Answer.File Info(FileItem f) => new(f.Id, f.Peer, f.PeerName, f.Name, f.Size, f.Bytes, f.Sending, f.State, f.Path, f.Error, f.At);
+
+    /// <returns>The id of the transfer. A folder is packed first, which may take minutes; that goes on by itself.</returns>
+    async Task<string> Send(Key to, string path)
+    {
+        if (!Directory.Exists(path)) return await Node.SendFileAsync(to, path).ConfigureAwait(false);
+        var id = Node.NewId();
+        var peer = (await Node.StatusAsync().ConfigureAwait(false)).Devices.FirstOrDefault(d => d.Key == to)?.Name ?? "";
+        var item = new FileItem { Id = id, Peer = to.ToString(), PeerName = peer, Name = Folders.NameOf(path), Sending = true, State = "preparing", Path = path, At = Clock.Wall() };
+        var stop = new CancellationTokenSource();
+        var zip = Path.Combine(_outgoing, Convert.ToHexStringLower(Guid.NewGuid().ToByteArray()) + ".zip");
+        _packed[id] = (stop, zip);
+        Tell(item);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                PrivateFile.MakeFolder(_outgoing);
+                Folders.Zip(path, zip, stop.Token);
+                stop.Token.ThrowIfCancellationRequested();
+                await Node.SendFileAsync(to, zip, id, item.Name, path).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                Unpack(id);
+                Tell(item with { State = "failed", Error = e is OperationCanceledException ? "cancelled" : "the folder can't be packed", At = Clock.Wall() });
+            }
+        });
+        return id;
+
+        void Tell(FileItem f) { Files.Put(f); Node.Tell(Info(f)); }
+    }
+
+    /// <summary>The zip has done its work.</summary>
+    void Unpack(string id)
+    {
+        if (!_packed.TryRemove(id, out var p)) return;
+        try { File.Delete(p.Zip); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // the next start takes it away
+    }
+
+    void Cancel(string id)
+    {
+        if (_packed.TryGetValue(id, out var p)) p.Stop.Cancel();
+        Node.CancelFile(id);
     }
 
     // ---- what others see
@@ -142,7 +290,9 @@ sealed class Service : IAsyncDisposable
         Event.Offered { Clip: { Header: var h } c } o => new Answer.Offered(h.Id, h.Kind, h.Mime, h.Sensitive, h.CreatedAt, o.From, c.Content),
         Event.Delivered d => new Answer.Delivered(d.Id, d.To),
         Event.Asked a => new Answer.Asked(a.Key.ToString(), a.Name),
-        Event.File { Transfer: var t } => new Answer.File(t.Id, t.Peer.ToString(), t.Name, t.Size, t.Bytes, t.Sending, t.State.ToString().ToLowerInvariant(), t.Path, t.Error),
+        Event.File { Transfer: var t } => Info(Item(t)),
+        Event.Local { What: Answer a } => a,
+        Event.Refused r => new Answer.Notice(r.Why),
         Event.WrongClock w => new Answer.Notice($"The clocks of this device and {w.Name} are {Math.Abs(w.By) / 60_000} min apart. After a break an older copy may win."),
         Event.Cloned c => new Answer.Notice($"Two machines use the key of {c.Name}. Remove it and pair both again."),
         Event.Problem p => new Answer.Notice(p.Message),
@@ -183,7 +333,8 @@ sealed class Service : IAsyncDisposable
                 try { answer = await Do(Request.Parse(line), events).ConfigureAwait(false); }
                 catch (JsonException e) { answer = new Answer.Failed(e.Message, "badRequest"); }
                 catch (Failure e) { answer = new Answer.Failed(e.Message, "noDevice"); }
-                catch (ObjectDisposedException) { answer = new Answer.Failed("stopped", "stopped"); }
+                catch (Exception e) when (e is ObjectDisposedException or OperationCanceledException) { answer = new Answer.Failed("stopped", "stopped"); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { answer = new Answer.Failed(e.Message); }
                 if (answer is null) return;
                 await Say(answer).ConfigureAwait(false);
             }
@@ -236,6 +387,19 @@ sealed class Service : IAsyncDisposable
                 case Request.Leave: await _node.LeaveAsync().ConfigureAwait(false); break;
                 case Request.StartOver: _node.StartOver(); break;
                 case Request.Switch r: _node.Switch(await Resolve(r.Key).ConfigureAwait(false), r.On); break;
+                case Request.FindFiles: return new Answer.Files([.. service.Files.All.Select(Info)]);
+                case Request.ForgetFiles r: service.Files.Forget(r.Ids ?? []); break;
+                case Request.Recent r: return await service.Look(r.Search, service._stop.Token).ConfigureAwait(false);
+                case Request.Pick r: return await service.Pick(r.Id, r.Pastes).ConfigureAwait(false) ? new Answer.Ok() : new Answer.Failed("it isn't there any more", "gone");
+                case Request.Pin r: service.Recent.Pin(r.Id, r.On); service.RecentChanged(); break;
+                case Request.Forget r: service.Recent.Forget(r.Ids ?? []); service.RecentChanged(); break;
+                case Request.Undo: service.Recent.Undo(); service.RecentChanged(); break;
+                case Request.Keep r:
+                    if (r.Shortcut is { Length: > 0 } keys && Client.Shortcut.Parse(keys) is null) return new Answer.Failed("no such keys", "badRequest");
+                    service.Recent.Change(r.Limit, r.Hides, r.Shortcut);
+                    if (r.Shortcut is not null && service.Desktop is { } desktop) await desktop.TakeShortcut().ConfigureAwait(false);
+                    service.RecentChanged();
+                    break;
                 case Request.Pause r: _node.SetMode(r.On ? Mode.Paused : Mode.Auto); break;
                 case Request.Copy r:
                 {
@@ -243,17 +407,17 @@ sealed class Service : IAsyncDisposable
                     var clip = r.Mime?.StartsWith("image/", StringComparison.Ordinal) == true ? Clip.OfImage(r.Mime, r.Data, r.Secret) : Pipes.Utf8(r.Data) is { } t ? Clip.OfText(t, r.Secret) : null;
                     if (clip is null) return new Answer.Failed("this is neither text nor a PNG or JPEG image; use `syncliko send` for files", "notText");
                     if (clip.Content.Length > Protocol.MaxClip) return new Answer.Failed("more than 20 MB; use `syncliko send`", "tooLarge");
-                    return new Answer.Sent(await _node.CopyAsync(clip, only).ConfigureAwait(false));
+                    return new Answer.Sent(await service.Copy(clip, only, isHere: r.Here).ConfigureAwait(false));
                 }
                 case Request.Paste r: return await Paste(r.Ask, events).ConfigureAwait(false);
-                case Request.Give r: _node.Give(await Resolve(r.Key).ConfigureAwait(false), r.Yes); break;
+                case Request.Give r: _node.Give(await Resolve(r.Key).ConfigureAwait(false), r.Yes, r.Minutes); break;
                 case Request.Send r:
                 {
                     var to = await Resolve(r.To).ConfigureAwait(false);
-                    return File.Exists(r.Path) ? new Answer.Transfer(await _node.SendFileAsync(to, r.Path).ConfigureAwait(false)) : new Answer.Failed("no such file", "noFile");
+                    return Path.Exists(r.Path) ? new Answer.Transfer(await service.Send(to, r.Path).ConfigureAwait(false)) : new Answer.Failed("no such file", "noFile");
                 }
                 case Request.AllowFile r: _node.AllowFile(r.Id); break;
-                case Request.CancelFile r: _node.CancelFile(r.Id); break;
+                case Request.CancelFile r: service.Cancel(r.Id); break;
                 case Request.Watch:
                     await Say(new Answer.Ok()).ConfigureAwait(false);
                     // Anything the other side says now ends it, going away above all.
@@ -284,7 +448,7 @@ sealed class Service : IAsyncDisposable
                 await foreach (var e in events.All(time.Token).ConfigureAwait(false))
                 {
                     if (e is Event.Received r) return Info(r.Clip, r.From, false);
-                    if (e is Event.Problem p) return new Answer.Failed(p.Message, "declined");
+                    if (e is Event.Refused n) return new Answer.Failed(n.Why, "declined");
                 }
                 return new Answer.Failed("stopped", "stopped");
             }

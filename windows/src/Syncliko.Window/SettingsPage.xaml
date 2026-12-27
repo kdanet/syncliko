@@ -14,6 +14,29 @@
                 <ToggleSwitch Grid.Column="1" MinWidth="0" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.AutostartNote}" AutomationProperties.Name="{x:Bind c:Texts.Autostart}" IsOn="{x:Bind Model.Autostart, Mode=TwoWay}" OffContent="" OnContent="" />
             </Grid>
 
+            <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.Recent}" />
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.KeepInRecent}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.KeepNote}" />
+                </StackPanel>
+                <ComboBox Grid.Column="1" MinWidth="130" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.KeepNote}" AutomationProperties.Name="{x:Bind c:Texts.KeepInRecent}" ItemsSource="{x:Bind Recent.LimitNames}" SelectedIndex="{x:Bind Recent.LimitIndex, Mode=TwoWay}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.HidePasswords}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.HidePasswordsNote}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" MinWidth="0" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.HidePasswordsNote}" AutomationProperties.Name="{x:Bind c:Texts.HidePasswords}" IsOn="{x:Bind Recent.Hides, Mode=TwoWay}" OffContent="" OnContent="" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.QuickPaste}" TextWrapping="Wrap" />
+                    <TextBlock AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" Text="{x:Bind Recent.ShortcutNote, Mode=OneWay}" />
+                </StackPanel>
+                <ComboBox Grid.Column="1" MinWidth="130" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind Recent.ShortcutNote, Mode=OneWay}" AutomationProperties.Name="{x:Bind c:Texts.QuickPaste}" ItemsSource="{x:Bind Recent.ShortcutNames}" SelectedIndex="{x:Bind Recent.ShortcutIndex, Mode=TwoWay}" />
+            </Grid>
+
             <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.Network}" />
             <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
                 <StackPanel VerticalAlignment="Center">

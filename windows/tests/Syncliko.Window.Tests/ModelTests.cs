@@ -72,7 +72,7 @@ public class ModelTests
     [Fact]
     public void Files() => With(async (agent, ui, m) =>
     {
-        static string File(string id, string state, string more) => $$"""{"is":"file","id":"{{id}}","peer":"a","name":"a.zip","state":"{{state}}",{{more}}}""";
+        static string File(string id, string state, string more) => $$"""{"is":"file","id":"{{id}}","peer":"a","peerName":"Mac","name":"a.zip","state":"{{state}}",{{more}}}""";
         await agent.Event(File("1", "asking", "\"size\":1000,\"bytes\":0,\"sending\":false,\"path\":null,\"error\":null"));
         await OneThread.Until(() => m.HasFiles);
         Assert.True(m.IsList); // also without devices
@@ -85,7 +85,7 @@ public class ModelTests
         Assert.Equal("99 %", f.Note);
         await agent.Event(File("1", "done", "\"size\":1000,\"bytes\":1000,\"sending\":false,\"path\":\"C:\\\\a.zip\",\"error\":null"));
         await OneThread.Until(() => f.CanShow);
-        Assert.Equal(("a.zip", "Received"), (f.Name, f.Note));
+        Assert.Equal(("a.zip", "From Mac"), (f.Name, f.Note));
         f.Show();
         Assert.Equal(@"C:\a.zip", ui.Shown);
 
@@ -99,6 +99,26 @@ public class ModelTests
     });
 
     [Fact]
+    public void FilesFromBefore() => OneThread.Run(async () =>
+    {
+        Texts.Russian = false;
+        await using var agent = new FakeAgent { Files = """{"is":"files","files":[{"id":"2","peer":"a","peerName":"Mac","name":"b.zip","sending":true,"state":"failed","path":"C:\\b","error":"interrupted","bytes":1},{"id":"1","peer":"a","peerName":"Mac","name":"a.txt","sending":true,"state":"preparing","bytes":0}]}""" };
+        var m = new MainModel(agent.Client(), new FakeUi()) { Second = Fast };
+        using var stop = new CancellationTokenSource();
+        var following = m.Follow(stop.Token);
+        await OneThread.Until(() => m.HasFiles && m.IsList);
+        Assert.Equal(["b.zip: Failed: transfer", "a.txt: Packing the folder…"], m.Files.Select(f => $"{f.Name}: {f.Note.Replace("interrupted", "transfer")}"));
+        Assert.True(m.Files[0].CanSendAgain && !m.Files[0].CanShow && !m.Files[0].CanCancel);
+        Assert.True(m.Files[1].CanCancel && !m.Files[1].CanSendAgain && !m.CanClear);
+        agent.Files = """{"is":"files","files":[]}""";
+        m.Files[0].SendAgain();
+        await OneThread.Until(() => !m.HasFiles);
+        Assert.Equal(["""{"do":"send","path":"C:\\b","to":"a"}""", """{"do":"forgetFiles","ids":["2"]}"""], agent.Asked);
+        stop.Cancel();
+        await following.ContinueWith(_ => { }, TaskScheduler.Default);
+    });
+
+    [Fact]
     public void SendAndSwitch() => With(async (agent, ui, m) =>
     {
         agent.Status = Status(Device("a", "Mac"));
@@ -108,6 +128,9 @@ public class ModelTests
         m.Devices[0].SendFiles();
         await OneThread.Until(() => agent.Asked.Count == 2);
         Assert.Equal("""{"do":"send","path":"C:\\2","to":"a"}""", agent.Asked.Last());
+        ui.Folder = @"C:\Folder";
+        m.Devices[0].SendFolder();
+        await OneThread.Until(() => agent.Asked.Last() == """{"do":"send","path":"C:\\Folder","to":"a"}""");
         m.Devices[0].Switch();
         await OneThread.Until(() => agent.Asked.Last() == """{"do":"switch","key":"a","on":false}""");
         agent.Answer = _ => ["""{"is":"error","code":"refused","message":"cannot"}"""];

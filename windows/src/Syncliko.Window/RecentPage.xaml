@@ -1,0 +1,13 @@
+<Page
+    x:Class="Syncliko.Ui.RecentPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Syncliko.Client">
+    <Grid RowDefinitions="Auto,*">
+        <Grid Margin="24,12,24,12" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitle}" Text="{x:Bind c:Texts.Recent}" />
+            <Button Grid.Column="1" AutomationProperties.HelpText="{x:Bind c:Texts.ClearNote}" Click="{x:Bind Model.Clear}" Content="{x:Bind c:Texts.Clear}" ToolTipService.ToolTip="{x:Bind c:Texts.ClearNote}" Visibility="{x:Bind Model.CanClear, Mode=OneWay}" />
+        </Grid>
+        <ContentControl x:Name="Place" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
+    </Grid>
+</Page>

@@ -71,6 +71,18 @@ WM_TIMER
 WM_WTSSESSION_CHANGE
 WTS_SESSION_LOCK
 WTS_SESSION_UNLOCK
+// Quick paste
+CloseHandle
+GetAsyncKeyState
+GetForegroundWindow
+GetTokenInformation
+OpenProcess
+OpenProcessToken
+RegisterHotKey
+SendInput
+UnregisterHotKey
+TOKEN_ELEVATION
+WM_HOTKEY
 // Notifications
 CoCreateInstance
 CoInitializeEx

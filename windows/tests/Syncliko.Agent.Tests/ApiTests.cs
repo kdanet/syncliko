@@ -25,6 +25,15 @@ public class ApiTests
         Assert.Equal(new Request.AllowFile("1"), Request.Parse("""{"do":"allowFile","id":"1"}"""));
         var copy = Assert.IsType<Request.Copy>(Request.Parse("""{"do":"copy","data":"0L8="}"""));
         Assert.Equal(("п", null, false, null), (Encoding.UTF8.GetString(copy.Data), copy.Mime, copy.Secret, copy.To));
+        Assert.Equal(new Request.Pick("a", true), Request.Parse("""{"do":"pick","id":"a","paste":true}"""));
+        Assert.Equal(new Request.Recent("x"), Request.Parse("""{"do":"recent","search":"x"}"""));
+        Assert.Equal(new Request.Keep(Hides: false), Request.Parse("""{"do":"keep","hides":false}"""));
+        Assert.Null(Assert.IsType<Request.Forget>(Request.Parse("""{"do":"forget"}""")).Ids);
+        Assert.Equal(["a"], Assert.IsType<Request.ForgetFiles>(Request.Parse("""{"do":"forgetFiles","ids":["a"]}""")).Ids!);
+        Assert.Equal(new Request.FindFiles(), Request.Parse("""{"do":"files"}"""));
+        Assert.Equal(new Request.Undo(), Request.Parse("""{"do":"undo"}"""));
+        Assert.Equal(new Request.Pin("a", true), Request.Parse("""{"do":"pin","id":"a","on":true}"""));
+        Assert.Equal(new Request.Give("k", true, 10), Request.Parse("""{"do":"give","key":"k","yes":true,"minutes":10}"""));
         foreach (var bad in new[] { "", "{", "null", "[]", "{}", """{"do":"dance"}""", """{"do":"switch","key":"k"}""", """{"do":"switch","key":null,"on":true}""", """{"do":"copy","data":"?"}""" })
             Assert.ThrowsAny<JsonException>(() => Request.Parse(bad));
     }
@@ -37,8 +46,12 @@ public class ApiTests
         Assert.Equal("""{"is":"nearby","devices":[["k","Mac “Danil”"]]}""", Line(new Answer.Nearby([["k", "Mac “Danil”"]])));
         Assert.Equal("""{"is":"clip","id":"1","kind":"text","mime":"text/plain","secret":false,"copiedAt":5,"from":"Mac","data":"+/+/","apply":true}""",
             Line(new Answer.Clip("1", "text", "text/plain", false, 5, "Mac", [0xfb, 0xff, 0xbf], true)));
-        Assert.Equal("""{"is":"file","id":"1","peer":"k","name":"a","size":null,"bytes":5,"sending":true,"state":"moving","path":null,"error":null}""",
-            Line(new Answer.File("1", "k", "a", null, 5, true, "moving", null, null)));
+        Assert.Equal("""{"is":"file","id":"1","peer":"k","peerName":"Mac","name":"a","size":null,"bytes":5,"sending":true,"state":"moving","path":null,"error":null,"at":7}""",
+            Line(new Answer.File("1", "k", "Mac", "a", null, 5, true, "moving", null, null, 7)));
+        Assert.Equal("""{"is":"files","files":[]}""", Line(new Answer.Files([])));
+        Assert.Equal("""{"is":"recent","clips":[{"id":"a","kind":"text","mime":"text/plain","secret":false,"size":1,"at":2,"sent":true,"pinned":false,"preview":"x","file":"f"}],"limit":30,"hides":true,"shortcut":"Win+Alt+V","refused":false,"removed":0,"paused":false,"alone":false}""",
+            Line(new Answer.Recent([new("a", "text", "text/plain", false, 1, 2, true, false, "x", "f")], 30, true, "Win+Alt+V", false, 0, false, false)));
+        Assert.Equal("""{"is":"recentChanged"}""", Line(new Answer.RecentChanged()));
         var d = new DeviceInfo("k", "Pixel", "android", "connected", false, 7, true, true, ["n"]);
         Assert.Equal("""{"is":"status","key":"me","name":"PC","port":1,"paused":false,"limited":false,"networks":[],"devices":[{"key":"k","name":"Pixel","os":"android","state":"connected","limited":false,"seen":7,"on":true,"informed":true,"networks":["n"]}],"orphans":[]}""",
             Line(new Answer.Status("me", "PC", 1, false, false, [], [d], [])));

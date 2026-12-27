@@ -234,6 +234,9 @@ public sealed class View
     /// <summary>Named in the statements at all, removed or not.</summary>
     public bool Knows(Key key) => _known.Contains(key);
 
+    /// <summary>It went by itself.</summary>
+    internal bool HasLeft(Key key) => !_members.ContainsKey(key) && Removals.Any(r => r.By == key && r.Targets.Contains(key));
+
     public byte[]? SpkiOf(Key key) => _net.Statements.FirstOrDefault(s => s.Entry == key)?.Spki;
 
     /// <summary>Who removed `key`, for the message on the removed device.</summary>

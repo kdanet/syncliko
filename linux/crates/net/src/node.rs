@@ -909,15 +909,22 @@ impl State {
         if content.len() as u64 > MAX_CLIP { return 0 }
         let now = sys::running();
         header.origin = self.me.to_string();
+        // What goes to one device alone isn't what was copied last: that stays what it was, here and for whoever asks.
+        let before = (!only.is_empty()).then(|| (self.order.clone(), self.held.take()));
         header.only = (!only.is_empty()).then(|| only.iter().map(Key::to_string).collect());
         header.stamp = self.order.copied(&header.id, &header.origin, sys::wall(), now);
         header.to = vec![];
         self.note(&header.id.clone());
         // Copied during a pause it stays here, also when the pause is over. It is newer than what the others have all the same.
-        if self.mode == Mode::Paused { self.held = None; self.save(); return 0 }
+        if self.mode == Mode::Paused {
+            if let Some((order, held)) = before { (self.order, self.held) = (order, held) } else { self.held = None }
+            self.save();
+            return 0
+        }
         let nets = self.store.networks.iter().filter(|n| n.view().role(self.me).is_some()).map(|n| n.id).collect();
         self.hold(Held { clip: Clip { header, content: Arc::new(content) }, nets, at: now, own: true });
         let sent = self.send_clip(None);
+        if let Some((order, held)) = before { let highest = self.order.highest; (self.order, self.held) = (order, held); self.order.learn(highest); }
         self.save();
         sent
     }

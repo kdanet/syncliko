@@ -9,18 +9,18 @@ static partial class Program
 {
     const int AnyProcess = -1;
 
-    /// <param name="arguments">`add`: at the page for a new device. The icon next to the clock starts it so.</param>
+    /// <param name="arguments">`add`: at the page for a new device, `clips`: at Recent. The icon next to the clock starts it so. `recent`: the panel of quick paste, without the window.</param>
     [STAThread]
     static void Main(string[] arguments)
     {
-        var isAdd = arguments is ["add"];
+        var what = arguments is [("add" or "clips" or "recent") and var a] ? a : "show";
         using var alive = new Mutex(false, @"Local\Syncliko.Window", out var first);
-        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Syncliko.Window.Show");
-        using var add = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Syncliko.Window.Add");
+        // The agent looks for the last one, see WindowsDesktop.cs.
+        var told = new[] { "show", "add", "clips", "recent" }.ToDictionary(w => w, w => new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\Syncliko.Window.{char.ToUpperInvariant(w[0])}{w[1..]}"));
         if (!first)
         {
             AllowSetForegroundWindow(AnyProcess); // only we may come forward now, and hand that on
-            (isAdd ? add : show).Set();
+            told[what].Set();
             return;
         }
         SetCurrentProcessExplicitAppUserModelID(Agent.UserModelId);
@@ -28,7 +28,7 @@ static partial class Program
         Application.Start(start =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            new App(show, add, isAdd);
+            new App(told, what);
         });
     }
 

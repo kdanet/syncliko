@@ -323,9 +323,13 @@ async fn command(cli: Cli, c: &mut Client) -> Result<()> {
             if cli.json { json(&a) }
             if let Answer::Sent { devices, id } = a {
                 if devices == 0 {
-                    if matches!(c.ask(Request::Status).await?, Answer::Status { paused: true, .. }) { return fail(5, "syncing is paused here; go on with `syncliko resume`") }
+                    if matches!(c.ask(Request::Status).await?, Answer::Status { paused: true, .. }) {
+                        if only || c.own.is_some() { return fail(5, "syncing is paused, so nothing was sent; go on with `syncliko resume`") }
+                        if !cli.json && io::stderr().is_terminal() { eprintln!("Syncing is paused, so it's only on this clipboard.") }
+                        return Ok(())
+                    }
                     // What is meant for one device isn't kept for it.
-                    if only { return fail(5, "it isn't connected") }
+                    if only { return fail(5, "not connected, so nothing was sent") }
                     if c.own.is_some() { return fail(5, "none of your devices is connected") }
                 }
                 // With this command its service ends, too, so the others have to have it by then. A big one takes as long as it takes, up to a point.

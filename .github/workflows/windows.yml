@@ -33,9 +33,9 @@ jobs:
       matrix:
         arch: [x64, arm64]
     env:
-      # A PFX file in base64. Without it everything is built, only unsigned.
-      CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-      PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      # Without a certificate everything is built, only unsigned. It is a PFX file in base64, and only the steps that sign get to see it: a build runs
+      # code from many packages.
+      SIGNS: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
     defaults:
       run:
         shell: pwsh
@@ -67,25 +67,31 @@ jobs:
           foreach ($f in 'SynclikoWindow.exe', 'SynclikoWindow.pri', 'Microsoft.ui.xaml.dll', 'Assets/Syncliko.ico') { if (-not (Test-Path "out/window/$f")) { throw "No $f" } }
 
       - name: Certificate
-        if: env.CERTIFICATE != ''
+        if: env.SIGNS == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
         run: |
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\certificate.pfx", [Convert]::FromBase64String($env:CERTIFICATE))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
           "SIGNTOOL=$($signtool.FullName)" >> $env:GITHUB_ENV
 
       - name: Sign the programs
-        if: env.CERTIFICATE != ''
+        if: env.SIGNS == 'true'
+        env:
+          PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           & $env:SIGNTOOL sign /f "$env:RUNNER_TEMP\certificate.pfx" /p $env:PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 out/agent/syncliko.exe out/window/SynclikoWindow.exe out/window/SynclikoWindow.dll out/window/Syncliko.Window.Core.dll
           exit $LASTEXITCODE
 
       - name: Installer
+        env:
+          PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
           if (-not $iscc) { throw 'Inno Setup is missing on this runner' }
           $options = @('/Qp', '/DVersion=${{ steps.version.outputs.version }}', '/DArch=${{ matrix.arch }}', "/DAgent=$PWD\out\agent", "/DWindow=$PWD\out\window", "/O$PWD\out")
           # $q is a quote and $f the file, both filled in by Inno Setup.
-          if ($env:CERTIFICATE) { $options += '/DSign', ('/Ssyncliko=$q' + $env:SIGNTOOL + '$q sign /f $q' + $env:RUNNER_TEMP + '\certificate.pfx$q /p $q' + $env:PASSWORD + '$q /fd sha256 /tr http://timestamp.digicert.com /td sha256 $f') }
+          if ($env:SIGNS -eq 'true') { $options += '/DSign', ('/Ssyncliko=$q' + $env:SIGNTOOL + '$q sign /f $q' + $env:RUNNER_TEMP + '\certificate.pfx$q /p $q' + $env:PASSWORD + '$q /fd sha256 /tr http://timestamp.digicert.com /td sha256 $f') }
           & $iscc.FullName @options installer/syncliko.iss
           exit $LASTEXITCODE
 

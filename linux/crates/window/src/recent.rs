@@ -439,16 +439,18 @@ impl Panel {
 
 pub fn settings(parent: &adw::ApplicationWindow) {
     let page = adw::PreferencesPage::new();
-    let dialog = adw::PreferencesDialog::builder().title(t("Settings", "Настройки")).build();
+    let dialog = adw::PreferencesDialog::builder().title(t("Settings", "Настройки")).content_height(560).build();
     let recent = adw::PreferencesGroup::builder().title(t("Recent", "Недавние")).description(t("What you copy here and what comes from your devices is kept on this computer, passwords included. Only you can read it.", "Скопированное здесь и пришедшее с ваших устройств хранится на этом компьютере, включая пароли. Прочитать это можете только вы.")).build();
     let limit = adw::ComboRow::builder().title(t("Keep in Recent", "Хранить в недавних")).model(&gtk::StringList::new(&[t("Nothing", "Ничего"), t("30 clips", "30 копий"), t("100 clips", "100 копий")])).build();
     let hides = adw::SwitchRow::builder().title(t("Hide Passwords", "Скрывать пароли")).subtitle(t("What a password manager marks as secret shows as “Password or code” until you reveal it.", "То, что менеджер паролей пометил как секрет, выглядит как «Пароль или код», пока вы его не откроете.")).build();
     let names: Vec<&str> = KEYS.iter().map(|k| if k.is_empty() { t("Off", "Выключено") } else { k }).collect();
-    let keys = adw::ComboRow::builder().title(t("Quick Paste", "Быстрая вставка")).model(&gtk::StringList::new(&names)).build();
+    let keys = adw::ComboRow::builder().title(t("Shortcut", "Сочетание")).model(&gtk::StringList::new(&names)).build();
     recent.add(&limit);
     recent.add(&hides);
-    recent.add(&keys);
     page.add(&recent);
+    let quick = adw::PreferencesGroup::builder().title(t("Quick Paste", "Быстрая вставка")).build();
+    quick.add(&keys);
+    page.add(&quick);
     dialog.add(&page);
     dialog.present(Some(parent));
     glib::spawn_future_local(async move {
@@ -457,17 +459,17 @@ pub fn settings(parent: &adw::ApplicationWindow) {
         hides.set_active(a["hides"] != false);
         let now = keys_of(text(&a, "shortcut")).to_owned();
         keys.set_selected(KEYS.iter().position(|k| *k == now).unwrap_or(0) as u32);
-        let explain = move |keys: &adw::ComboRow, refused: bool| keys.set_subtitle(&if refused { t("The desktop doesn’t give Syncliko these keys. Choose others, or bind the command “syncliko-window --recent” in the settings of the desktop.", "Система не отдаёт Syncliko это сочетание. Выберите другое или назначьте в настройках системы команду «syncliko-window --recent».").to_owned() }
-            else if is_x11() { t("Press the keys in any program, pick a clip, and it’s pasted there.", "Нажмите сочетание в любой программе, выберите копию, и она вставится туда.").into() }
-            else { t("Press the keys in any program, pick a clip, then press Ctrl+V. The desktop asks once whether Syncliko may have them.", "Нажмите сочетание в любой программе, выберите копию, затем Ctrl+V. Система один раз спросит, можно ли отдать его Syncliko.").into() });
-        explain(&keys, a["refused"] == true && !now.is_empty());
+        let explain = move |quick: &adw::PreferencesGroup, refused: bool| quick.set_description(Some(if refused { t("The desktop doesn’t give Syncliko these keys. Choose others, or bind the command “syncliko-window --recent” in the settings of the desktop.", "Система не отдаёт Syncliko это сочетание. Выберите другое или назначьте в настройках системы команду «syncliko-window --recent».") }
+            else if is_x11() { t("Press the keys in any program, pick a clip, and it’s pasted there.", "Нажмите сочетание в любой программе, выберите копию, и она вставится туда.") }
+            else { t("Press the keys in any program, pick a clip, then press Ctrl+V. The desktop asks once whether Syncliko may have them.", "Нажмите сочетание в любой программе, выберите копию, затем Ctrl+V. Система один раз спросит, можно ли отдать его Syncliko.") }));
+        explain(&quick, a["refused"] == true && !now.is_empty());
         let tell = |v: Value| { glib::spawn_future_local(async move { service::ask(v).await; }); };
         limit.connect_selected_notify(move |l| { let most = [0, 30, 100][l.selected().min(2) as usize]; tell(json!({"do": "keep", "limit": most})) });
         hides.connect_active_notify(move |h| tell(json!({"do": "keep", "hides": h.is_active()})));
         keys.connect_selected_notify(move |k| {
             let chosen = KEYS[k.selected().min(3) as usize];
             tell(json!({"do": "keep", "shortcut": chosen}));
-            glib::spawn_future_local(glib::clone!(#[weak] k, async move { glib::timeout_future_seconds(1).await; let a = service::ask(json!({"do": "recent"})).await; explain(&k, a["refused"] == true && !text(&a, "shortcut").is_empty()) }));
+            glib::spawn_future_local(glib::clone!(#[weak] quick, async move { glib::timeout_future_seconds(1).await; let a = service::ask(json!({"do": "recent"})).await; explain(&quick, a["refused"] == true && !text(&a, "shortcut").is_empty()) }));
         });
     });
 }

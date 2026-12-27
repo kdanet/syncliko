@@ -16,7 +16,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 for workflow in Windows Linux; do
   run=
   for commit in $COMMITS; do
-    [[ -n "$run" ]] || run=$(gh run list --repo $REPO --commit "$commit" --workflow $workflow --status success --limit 1 --json databaseId --jq '.[].databaseId')
+    [[ -n "$run" ]] || run=$(gh run list --repo $REPO --commit "$commit" --workflow $workflow --event push --status success --limit 1 --json databaseId --jq '.[].databaseId')
   done
   [[ -n "$run" ]] || die "no successful $workflow run for $COMMITS[1]; push it and wait for https://github.com/$REPO/actions"
   for artifact in ${(f)"$(gh api "repos/$REPO/actions/runs/$run/artifacts" --jq '.artifacts[].name | select(startswith("Syncliko-"))')"}; do

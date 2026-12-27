@@ -110,8 +110,8 @@ fn recent_files_and_the_agent() {
     a.ask(json!({"do": "pause", "on": true}));
     let before = a.recent("").len();
     copy("в паузе", false);
-    let o = a.run(&["copy"], "тоже в паузе");
-    assert_eq!((o.status.code(), a.recent("").len()), (Some(5), before));
+    let (all, one) = (a.run(&["copy"], "тоже в паузе"), a.run(&["copy", "--to", "Laptop"], "и это"));
+    assert_eq!((all.status.code(), one.status.code(), a.recent("").len()), (Some(0), Some(5), before));
     a.ask(json!({"do": "pause", "on": false}));
 
     // A folder arrives as a zip, and both lists remember

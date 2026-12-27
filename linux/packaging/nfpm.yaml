@@ -1,0 +1,34 @@
+# Built by build.sh: one description for .deb, .rpm and Arch packages.
+name: syncliko
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+maintainer: Danil Kuksenok <https://github.com/kdanet/syncliko>
+description: |
+  One clipboard for all your devices, without an account.
+  Copy on one, paste on another: Linux, Mac, Windows and Android, directly over your own network.
+homepage: https://kdanet.github.io/syncliko/
+license: MIT
+contents:
+  - { src: "${BIN}/syncliko", dst: /usr/bin/syncliko, expand: true }
+  - { src: "${BIN}/syncliko-window", dst: /usr/bin/syncliko-window, expand: true }
+  - { src: syncliko.service, dst: /usr/lib/systemd/user/syncliko.service }
+  - { src: io.github.kdanet.Syncliko.desktop, dst: /usr/share/applications/io.github.kdanet.Syncliko.desktop }
+  - { src: io.github.kdanet.Syncliko.agent.desktop, dst: /etc/xdg/autostart/io.github.kdanet.Syncliko.agent.desktop, type: config }
+  - { src: icons/io.github.kdanet.Syncliko.svg, dst: /usr/share/icons/hicolor/scalable/apps/io.github.kdanet.Syncliko.svg }
+  - { src: icons/io.github.kdanet.Syncliko-symbolic.svg, dst: /usr/share/icons/hicolor/symbolic/apps/io.github.kdanet.Syncliko-symbolic.svg }
+  - { src: icons/io.github.kdanet.Syncliko-paused-symbolic.svg, dst: /usr/share/icons/hicolor/symbolic/apps/io.github.kdanet.Syncliko-paused-symbolic.svg }
+  - { src: io.github.kdanet.Syncliko.policy, dst: /usr/share/polkit-1/actions/io.github.kdanet.Syncliko.policy }
+  - { src: files/nautilus.py, dst: /usr/share/nautilus-python/extensions/syncliko.py }
+  - { src: files/dolphin.desktop, dst: /usr/share/kio/servicemenus/syncliko.desktop, file_info: { mode: 0755 } }
+  - { src: files/syncliko.nemo_action, dst: /usr/share/nemo/actions/syncliko.nemo_action }
+  - { src: syncliko-firewalld.xml, dst: /usr/lib/firewalld/services/syncliko.xml }
+  - { src: syncliko-ufw, dst: /etc/ufw/applications.d/syncliko, type: config }
+  - { src: ../../LICENSE, dst: /usr/share/licenses/syncliko/LICENSE }
+scripts:
+  postinstall: postinstall.sh
+  preremove: preremove.sh
+overrides:
+  deb: { depends: [libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5)] }
+  rpm: { depends: [gtk4 >= 4.14, libadwaita >= 1.5] }
+  archlinux: { depends: [gtk4, libadwaita] }

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Syncliko clipboard
+Exec=/usr/bin/syncliko agent
+Icon=io.github.kdanet.Syncliko
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

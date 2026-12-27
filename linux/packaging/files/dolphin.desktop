@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;
+Actions=send
+X-KDE-Priority=TopLevel
+
+[Desktop Action send]
+Name=Send with Syncliko
+Name[ru]=Отправить через Syncliko
+Icon=io.github.kdanet.Syncliko
+Exec=syncliko-window %F

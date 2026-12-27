@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- The mark of brand/mark.svg on the cobalt tile. -->
+  <defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3A5CFF"/><stop offset="1" stop-color="#1F3BDB"/></linearGradient></defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#t)"/>
+  <g transform="translate(14 14)" fill="none" stroke-width="13">
+    <path d="M66 22H50A14 14 0 0 0 50 50" stroke="#FFFFFF"/>
+    <path d="M50 50A14 14 0 0 1 50 78H34" stroke="#9BF5C8"/>
+  </g>
+</svg>

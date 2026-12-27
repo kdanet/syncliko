@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 /// Debug builds only: renders every screen to PNG on made-up data and quits, for reviewing the UI
 /// without real devices or real clipboard history:
-///   Syncliko.app/Contents/MacOS/Syncliko -SynclikoSnapshot /tmp/shots [-AppleLanguages '(en)']
+///   Syncliko.app/Contents/MacOS/Syncliko -SynclikoSnapshot /tmp/shots [-AppleLanguages '(en)'] [-SynclikoSnapshotOnly panel]
 /// The preview model never starts the server, reads the Keychain or writes settings.
 @MainActor
 enum Snapshot {
@@ -38,10 +38,19 @@ enum Snapshot {
                                    hosts: ["192.168.1.20", "100.101.102.103"])
 
         model.quickPaste.setPreview(.custom(.standard))
+        if UserDefaults.standard.string(forKey: "SynclikoSnapshotOnly") == "panel" {
+            model.setPreview(devices: [fold, tablet], history: history, access: .alwaysAllow)
+            checkQuickPasteRules()
+            checkPanel(model)
+            checkHeldShortcut(model, history)
+            for dark in [true, false] { renderQuickPaste(model, history, dark ? "dark" : "light", dark: dark) }
+            exit(0)
+        }
         checkRecentRules(model, history)
         checkLocalCopies(model, fold)
         checkQuickPasteRules()
         checkPanel(model)
+        checkHeldShortcut(model, history)
         checkFiles(model, fold, tablet)
         checkNetwork()
 
@@ -125,9 +134,9 @@ enum Snapshot {
 
     private static func renderQuickPaste(_ model: AppModel, _ history: [HistoryItem], _ suffix: String, dark: Bool) {
         let quickPaste = model.quickPaste, items = history.filter(\.pinned) + history.filter { !$0.pinned }
-        var picked: [HistoryItem] = []
+        var picked: [HistoryItem] = [], copied: [HistoryItem] = []
         func panel(_ name: String, interact: ((NSWindow) -> Void)? = nil) {
-            render(QuickPasteView(clips: model.history.count, onPick: { picked.append($0) }), model, "panel-\(name)-\(suffix)", dark: dark, interact: interact)
+            render(QuickPasteView(clips: model.history.count, onPick: { picked.append($0) }, onCopy: { copied.append($0) }), model, "panel-\(name)-\(suffix)", dark: dark, interact: interact)
         }
         func expect(_ item: HistoryItem, _ action: String, _ act: () -> Void) {
             picked = []
@@ -165,6 +174,83 @@ enum Snapshot {
             expect(history[4], "Return on the second result") { key(NSCarriageReturnCharacter, code: 36, in: window) }
         }
         panel("nothing") { type("zzz", in: $0) }
+        panel("keys") { window in
+            if let event = keyEvent("\r", code: UInt16(kVK_Return), modifiers: .option, in: window) { window.sendEvent(event) }
+            settle()
+            check(copied == [items[0]] && picked == [history[4]], "quick paste: ⌥↩ only copies")
+            if let event = keyEvent("\r", code: UInt16(kVK_Return), modifiers: [.control, .option], in: window) { window.sendEvent(event) }
+            settle()
+            check(copied == [items[0]], "but not with ⌃, too")
+            key(NSDownArrowFunctionKey, code: 125, in: window)
+            settle()
+            press("p", in: window)
+            settle()
+            check(model.history.filter(\.pinned).map(\.id) == [items[1].id, items[0].id], "⌘P pins the selected clip")
+            press("p", in: window)
+            settle()
+            check(model.history.filter(\.pinned) == [items[0]], "and unpins it")
+            // As it comes from the keyboard: the search field would take it, too.
+            if let event = keyEvent("\u{7F}", code: UInt16(kVK_Delete), modifiers: .command, in: window) { NSApp.sendEvent(event) }
+            settle()
+            check(!model.history.contains { $0.id == items[1].id } && model.history.count == history.count - 1, "⌘⌫ deletes it")
+            expect(items[2], "Return after that") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+            press("z", in: window)
+            settle()
+            check(model.history.contains { $0.id == items[1].id }, "⌘Z brings it back")
+            for _ in 0..<2 { if let event = keyEvent("\u{7F}", code: UInt16(kVK_Delete), modifiers: .command, in: window) { NSApp.sendEvent(event) } }
+            settle()
+            check(Set(history.map(\.id)).subtracting(model.history.map(\.id)) == [items[2].id, items[3].id], "⌘⌫ twice deletes the selected clip and the next one")
+            press("z", in: window)
+            settle()
+            check(Set(model.history.map(\.id)) == Set(history.map(\.id)), "and ⌘Z brings back both")
+        }
+        model.setPreview(history: history, removed: [])
+
+        let story = (1...300).map { "Line \($0) of the minutes." }.joined(separator: "\n") + "\nThe Lighthouse budget is approved."
+        let long = HistoryItem(clip: .text(story, origin: "mac"), direction: .received, peerName: "Galaxy Z Fold 8", date: Date(timeIntervalSinceNow: -7 * 60))
+        let secret = HistoryItem(clip: .text(story + " Second copy.", origin: "mac", sensitive: true), direction: .sent, peerName: nil, date: Date(timeIntervalSinceNow: -8 * 60))
+        model.setPreview(history: history + [long, secret])
+        panel("deep-search") { window in
+            type("lighthouse", in: window)
+            settle()
+            expect(long, "Return on a word far down in a long text") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+            key(NSDownArrowFunctionKey, code: 125, in: window)
+            settle()
+            expect(long, "Return below it, as the secret one isn't found,") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+        }
+        panel("deep-phrase") { window in
+            type("the minutes.  the lighthouse", in: window)
+            settle()
+            expect(long, "Return on words from the end of one line and the beginning of the next") { key(NSCarriageReturnCharacter, code: 36, in: window) }
+        }
+        // Visible in the row, although it's behind what fits there.
+        panel("search-far") { type("line 9 of", in: $0) }
+        panel("deep-nothing") { window in
+            type("lighthouses", in: window)
+            settle()
+        }
+
+        do {
+            let image = history[2]
+            quickPaste.setPreview(showsPreview: true)
+            model.setPreview(history: [long] + history.filter { !$0.pinned })
+            panel("preview-text") { window in
+                for _ in 0..<2 { key(NSDownArrowFunctionKey, code: 125, in: window) }
+                settle()
+            }
+            // Still the first clip, which is selected.
+            panel("preview-hover") { movePointer(to: CGPoint(x: 200, y: 53 + 6 + 48 * 2 + 24), in: $0) }
+            model.setPreview(history: [image])
+            panel("preview-image")
+            model.setPreview(history: [history[3]])
+            panel("preview-secret")
+            model.setPreview(history: [long])
+            panel("preview-long")
+            model.setPreview(history: [])
+            panel("preview-empty")
+            quickPaste.setPreview(showsPreview: false)
+        }
+        model.setPreview(history: history)
         panel("hover") { movePointer(to: CGPoint(x: 200, y: 53 + 6 + 48 * 2 + 24), in: $0) }
         model.setPreview(removed: [local])
         panel("undo")
@@ -194,7 +280,7 @@ enum Snapshot {
 
         func section(_ name: String, interact: ((NSWindow) -> Void)? = nil) {
             render(Form { QuickPasteSection(quickPaste: quickPaste) }.formStyle(.grouped), model, "shortcut-\(name)-\(suffix)", dark: dark,
-                   size: CGSize(width: 500, height: 210), interact: interact)
+                   size: CGSize(width: 500, height: 240), interact: interact)
         }
         /// Starts recording and presses keys. (Through the app: that's where the recorder listens.)
         func record(_ keys: [(code: Int, modifiers: NSEvent.ModifierFlags)], in window: NSWindow) {
@@ -247,8 +333,8 @@ enum Snapshot {
         key(0x1B, code: UInt16(kVK_Escape), in: panel)
         settle()
         check(!closed && (panel.firstResponder as? NSTextView)?.string == "", "Esc clears the search first")
-        key(0x1B, code: UInt16(kVK_Escape), in: panel)
-        check(closed, "and then closes the panel")
+        if let event = keyEvent("\u{1B}", code: UInt16(kVK_Escape), modifiers: dark ? .option : [], in: panel) { panel.sendEvent(event) }
+        check(closed, "and then closes the panel\(dark ? ", also with ⌥ down" : "")")
         panel.close()
     }
 
@@ -278,7 +364,140 @@ enum Snapshot {
         check(!FloatingPanel(Text("Notice"), takesKeyboard: false).canBecomeKey, "the notice leaves the keyboard to the app")
         let screen = NSRect(x: 1000, y: 100, width: 1000, height: 1000)
         check(FloatingPanel.origin(of: NSSize(width: 500, height: 400), on: screen) == NSPoint(x: 1250, y: 500), "the panel opens in the upper middle")
+        check(FloatingPanel(Text("Panel"), takesKeyboard: true).level.rawValue > NSWindow.Level.floating.rawValue, "over other apps' floating windows")
         check(FloatingPanel.origin(of: NSSize(width: 500, height: 900), on: screen).y == 100, "and stays on a low screen")
+    }
+
+    /// The whole way from the shortcut to the clipboard, with the panel off the screen.
+    private static func checkHeldShortcut(_ model: AppModel, _ history: [HistoryItem]) {
+        let quickPaste = model.quickPaste, pasteboard = AppEnvironment.pasteboard
+        let items = history.filter(\.pinned) + history.filter { !$0.pinned }
+        var shown: [FloatingPanel] = [], held: NSEvent.ModifierFlags = []
+        let present = quickPaste.present, modifiers = quickPaste.heldModifiers
+        quickPaste.present = { panel in
+            panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+            panel.orderFrontRegardless()
+            shown.append(panel)
+        }
+        quickPaste.heldModifiers = { held }
+        quickPaste.setPreview(.custom(.standard))
+        quickPaste.start(model)
+        model.setPreview(history: history)
+        /// Presses the shortcut so many times without letting go of ⌃⌥.
+        func start(_ presses: Int) {
+            pasteboard.clearContents()
+            shown = []
+            held = [.control, .option]
+            quickPaste.shortcutPressed()
+            settle()
+            for _ in 1..<presses { quickPaste.shortcutPressed() }
+        }
+        /// The panel is gone and only the notice is there, or nothing.
+        func finish() {
+            for panel in shown { panel.close() }
+            _ = quickPaste.close()
+        }
+        func isOpen() -> Bool { shown.first?.isVisible == true }
+
+        start(3)
+        settle()
+        check(isOpen() && pasteboard.string(forType: .string) == nil, "with ⌃⌥ down, V goes down the list and picks nothing yet")
+        held = .control
+        settle()
+        check(isOpen(), "nor with one of them still down")
+        held = []
+        settle()
+        check(!isOpen() && pasteboard.string(forType: .string) == items[2].clip.text, "letting go picks the third clip after three presses")
+        finish()
+
+        start(1)
+        for _ in 0...items.count { quickPaste.shortcutPressed() }
+        held = []
+        settle()
+        check(pasteboard.string(forType: .string) == items[1].clip.text, "after the last clip comes the first, also if nobody waits for the screen")
+        finish()
+
+        start(1)
+        held = []
+        settle()
+        check(isOpen(), "letting go after one press leaves the panel open")
+        held = [.control, .option]
+        quickPaste.shortcutPressed()
+        settle()
+        check(!isOpen() && pasteboard.string(forType: .string) == nil, "and the next press closes it")
+        finish()
+
+        start(2)
+        shown.first?.cancelOperation(nil)
+        held = []
+        settle()
+        check(!isOpen() && shown.count == 1 && pasteboard.string(forType: .string) == nil, "Esc gives up, whatever is let go after that")
+        finish()
+
+        /// A key pressed with the shortcut's modifiers still down.
+        func pressHeld(_ code: Int, _ character: String) {
+            guard let panel = shown.first, let event = keyEvent(character, code: UInt16(code), modifiers: held, in: panel) else { return }
+            panel.sendEvent(event)
+            settle()
+        }
+        for presses in [1, 3] {
+            start(presses)
+            if presses == 1, let panel = shown.first { type("table", in: panel) }
+            pressHeld(kVK_Escape, "\u{1B}")
+            check(!isOpen(), "Esc closes the panel with ⌃⌥ down, after \(presses) presses\(presses == 1 ? " and with something in the search" : "")")
+            held = []
+            settle()
+            check(shown.count == 1 && pasteboard.string(forType: .string) == nil, "and letting go picks nothing then")
+            finish()
+        }
+
+        start(1)
+        pressHeld(kVK_Return, "\r")
+        check(isOpen() && pasteboard.string(forType: .string) == nil, "Return with ⌃⌥ down waits")
+        held = []
+        settle()
+        check(!isOpen() && pasteboard.string(forType: .string) == items[0].clip.text, "and letting go picks")
+        finish()
+
+        quickPaste.setPreview(.custom(KeyShortcut(keyCode: kVK_F5, modifiers: [])))
+        start(2)
+        settle()
+        check(!isOpen(), "a shortcut that is a single key opens and closes")
+        finish()
+
+        quickPaste.setPreview(.custom(.standard))
+        (quickPaste.present, quickPaste.heldModifiers) = (present, modifiers)
+
+        let screen = NSRect(x: 0, y: 0, width: 1400, height: 900)
+        let small = NSRect(x: 420, y: 400, width: 560, height: 300), wide = NSSize(width: 921, height: 380)
+        check(FloatingPanel.frame(small, resizedTo: wide, on: screen) == NSRect(x: 420, y: 320, width: 921, height: 380), "the preview opens to the right and the list stays where it is")
+        check(FloatingPanel.frame(NSRect(x: 700, y: 50, width: 560, height: 300), resizedTo: wide, on: screen).origin == NSPoint(x: 479, y: 0), "unless it would leave the screen")
+
+        let text = String(repeating: "я", count: ClipPreview.limit)
+        check(ClipPreview.beginning(of: Data(text.utf8)) == (text, true) && ClipPreview.beginning(of: Data((text + "!").utf8)) == (text, false), "the preview has the whole text or says that it hasn't")
+        check(ClipPreview.beginning(of: Data(String(repeating: "👩‍👩‍👧", count: 9_000).utf8)).isAll == false, "also if its characters are big")
+        check(HistoryItem.excerpt(of: Data("one\n\ntwo  Éclair three".utf8), around: "eclair") == "one two Éclair three" && HistoryItem.excerpt(of: Data("one".utf8), around: "two") == nil,
+              "a search finds words as they are read")
+        check(HistoryItem.excerpt(of: Data((text + " here " + text).utf8), around: "here")?.hasPrefix("…я") == true, "and shows what is around them")
+        check(HistoryItem.oneLine(" two\u{A0} \r\n\tthree ") == "two three" && HistoryItem.excerpt(of: Data("one two\r\n\u{A0}three  four".utf8), around: "two three four") == "one two three four",
+              "also across lines and different spaces")
+        func item(_ text: String) -> HistoryItem { HistoryItem(clip: .text(text, origin: "mac"), direction: .sent, peerName: nil, date: Date()) }
+        let far = item(String(repeating: "a ", count: 60) + "needle and more")
+        check(far.matches("needle") && far.excerpt(around: "needle")?.hasPrefix("…a a") == true && far.excerpt(around: "needle")?.hasSuffix("a needle and more") == true,
+              "a row shows the place that was found if it's too far to the right")
+        check(item("a needle").excerpt(around: "needle") == nil && far.excerpt(around: "nothing") == nil, "and only then")
+
+        var selection = ClipSelection()
+        selection.keep(in: [])
+        selection.keep(in: [items[1]])
+        check(selection.id == items[1].id && selection.index(in: Array(items.prefix(3))) == 1, "the first result stays selected when others come above it")
+        selection.move(to: 2, in: items)
+        selection.keep(in: [far] + items)
+        check(selection.id == items[2].id, "so does the selected clip when something is copied")
+        let rest = [far] + items.filter { $0.id != items[2].id }
+        check(selection.index(in: rest) == 3, "if it goes, the next one is selected")
+        selection.keep(in: rest)
+        check(selection.id == items[3].id && selection.index(in: [far, items[0]]) == 1 && selection.index(in: []) == 0, "or the last one")
     }
 
     private static func checkQuickPasteRules() {
@@ -314,6 +533,10 @@ enum Snapshot {
         check([version(26, 4), version(27, 0), version(27, 2), version(27, 3), version(28, 0)].map { Pasting.pane($0) } == [old, new, new, newest, newest], "the permission's name by macOS version")
         check(!Pasting.isAllowed(.apiDisabled, trusted: true) && Pasting.isAllowed(.noValue, trusted: false) && !Pasting.isAllowed(.cannotComplete, trusted: false),
               "an app the user didn't allow gets no ⌘V")
+        let safari = "/Applications/Safari.app"
+        check(Pasting.isAnotherApp("/System/Library/CoreServices/Spotlight.app", than: safari), "Spotlight over Safari is noticed")
+        check([safari, safari + "/Contents/Helpers/Web.app", "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc", nil]
+            .allSatisfy { !Pasting.isAnotherApp($0, than: safari) } && !Pasting.isAnotherApp(safari, than: safari + "/Contents/Helpers/Web.app"), "but its own processes aren't another app")
         check(MacCheck.isAnotherOne(stored: "a", current: "b") && !MacCheck.isAnotherOne(stored: "a", current: "a") && !MacCheck.isAnotherOne(stored: nil, current: "b")
               && !MacCheck.isAnotherOne(stored: "a", current: nil), "data from another Mac is noticed, and only that")
     }
@@ -321,9 +544,10 @@ enum Snapshot {
     /// Copies made while no phone is connected.
     private static func checkLocalCopies(_ model: AppModel, _ device: Device) {
         let pasteboard = AppEnvironment.pasteboard
-        func copy(_ text: String) {
+        func copy(_ text: String, marked types: [String] = []) {
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
+            for type in types { pasteboard.setString("", forType: .init(type)) }
             for _ in 0..<3 { settle() } // it's checked twice a second
         }
         func texts() -> [String?] { model.history.map(\.clip.text) }
@@ -336,12 +560,38 @@ enum Snapshot {
         copy("one")
         copy("two")
         check(model.waitingForPhone, "with the phone away, the latest one waits for it")
+        let transient = "org.nspasteboard.TransientType"
+        copy("expanded", marked: [transient])
+        check(texts() == ["two", "one"] && model.waitingForPhone, "what a program puts there for a moment isn't a copy, and the last one still waits")
         model.setPreview(devices: [])
         model.setPreviewWatching(true)
         check(!model.waitingForPhone, "but not for a phone that is added after it was removed")
         model.setPreview(devices: [device])
         model.setPreviewWatching(true)
         check(texts() == ["two", "one"] && model.history.allSatisfy { $0.peerName == nil }, "with quick paste on, copies go to Recent without a phone")
+        copy("two")
+        let copiedAt = model.history.first?.date
+        copy("expanded", marked: [transient])
+        copy("two")
+        check(texts() == ["two", "one"] && model.history.first?.date == copiedAt, "and what it brings back isn't a new one")
+        if let two = model.history.first { model.delete(two) }
+        copy("expanded", marked: [transient])
+        copy("two")
+        check(texts() == ["one"], "nor does it return to Recent after it was deleted there")
+        copy("two")
+        check(texts() == ["two", "one"], "but copied again, it does")
+        copy("expanded", marked: [transient])
+        copy("three")
+        check(texts() == ["three", "two", "one"], "and something else after a temporary copy is new")
+        if let two = model.history.dropFirst().first {
+            copy("expanded", marked: [transient])
+            model.restore(two)
+            for _ in 0..<3 { settle() }
+        }
+        check(texts() == ["two", "three", "one"], "so is what the user picks then")
+        copy("from Raycast", marked: ["org.nspasteboard.AutoGeneratedType"])
+        copy("password", marked: [transient, "org.nspasteboard.ConcealedType"])
+        check(texts().prefix(2) == ["password", "from Raycast"] && model.history.first?.clip.header.sensitive == true, "but copies made in Raycast and passwords are")
         model.isPaused = true
         copy("paused")
         model.isPaused = false
@@ -406,8 +656,16 @@ enum Snapshot {
         reset()
         model.delete(pinned)
         model.delete(plain)
+        check(model.removedClips.count == 2, "removals add up")
         model.undoRemoval()
-        check(model.history.contains(plain) && !model.history.contains(pinned), "Undo is for the latest removal")
+        check(model.history == byDate && model.removedClips.isEmpty, "and Undo brings back all of them")
+
+        reset()
+        model.historyLimit = 0
+        model.setPreview(history: model.history + [again])
+        model.delete(again)
+        model.undoRemoval()
+        check(model.historyLimit == 30 && model.history.count == byDate.count && model.history.contains(pinned), "also those that a lower limit removed, with the limit")
         reset()
     }
 

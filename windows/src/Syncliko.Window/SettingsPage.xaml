@@ -1,0 +1,87 @@
+<Page
+    x:Class="Syncliko.Ui.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Syncliko.Client">
+    <ScrollViewer>
+        <StackPanel MaxWidth="720" Margin="24,12,24,24" Spacing="4">
+            <TextBlock Margin="0,0,0,12" Style="{StaticResource PageTitle}" Text="{x:Bind c:Texts.Settings}" />
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.Autostart}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.AutostartNote}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" MinWidth="0" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.AutostartNote}" AutomationProperties.Name="{x:Bind c:Texts.Autostart}" IsOn="{x:Bind Model.Autostart, Mode=TwoWay}" OffContent="" OnContent="" />
+            </Grid>
+
+            <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.Recent}" />
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.KeepInRecent}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.KeepNote}" />
+                </StackPanel>
+                <ComboBox Grid.Column="1" MinWidth="130" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.KeepNote}" AutomationProperties.Name="{x:Bind c:Texts.KeepInRecent}" ItemsSource="{x:Bind Recent.LimitNames}" SelectedIndex="{x:Bind Recent.LimitIndex, Mode=TwoWay}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.HidePasswords}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.HidePasswordsNote}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" MinWidth="0" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.HidePasswordsNote}" AutomationProperties.Name="{x:Bind c:Texts.HidePasswords}" IsOn="{x:Bind Recent.Hides, Mode=TwoWay}" OffContent="" OnContent="" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.QuickPaste}" TextWrapping="Wrap" />
+                    <TextBlock AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" Text="{x:Bind Recent.ShortcutNote, Mode=OneWay}" />
+                </StackPanel>
+                <ComboBox Grid.Column="1" MinWidth="130" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind Recent.ShortcutNote, Mode=OneWay}" AutomationProperties.Name="{x:Bind c:Texts.QuickPaste}" ItemsSource="{x:Bind Recent.ShortcutNames}" SelectedIndex="{x:Bind Recent.ShortcutIndex, Mode=TwoWay}" />
+            </Grid>
+
+            <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.Network}" />
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.Leave}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.LeaveBody}" />
+                </StackPanel>
+                <Button Grid.Column="1" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.LeaveBody}" AutomationProperties.Name="{x:Bind c:Texts.Leave}" Click="{x:Bind Model.Leave}" Content="{x:Bind c:Texts.LeaveMenu}" IsEnabled="{x:Bind Main.IsList, Mode=OneWay}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.StartOver}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.StartOverBody}" />
+                </StackPanel>
+                <Button Grid.Column="1" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.StartOverBody}" AutomationProperties.Name="{x:Bind c:Texts.StartOver}" Click="{x:Bind Model.StartOver}" Content="{x:Bind c:Texts.StartOverMenu}" IsEnabled="{x:Bind Main.IsRunning, Mode=OneWay}" />
+            </Grid>
+
+            <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.UpdatesTitle}" />
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.UpdatesAutomatic}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.UpdatesNote}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" MinWidth="0" VerticalAlignment="Center" AutomationProperties.HelpText="{x:Bind c:Texts.UpdatesNote}" AutomationProperties.Name="{x:Bind c:Texts.UpdatesAutomatic}" IsOn="{x:Bind Model.ChecksForUpdates, Mode=TwoWay}" OffContent="" OnContent="" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" Style="{StaticResource Card}">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Model.Version}" TextWrapping="Wrap" />
+                    <TextBlock AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" Text="{x:Bind Model.UpdateState, Mode=OneWay}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                    <!-- Never disabled: it would lose the focus to the next control, and the page would scroll there. -->
+                    <Button Click="{x:Bind Model.CheckNow}" Content="{x:Bind c:Texts.CheckNow}" />
+                    <Button Click="{x:Bind Model.Download}" Content="{x:Bind c:Texts.Download}" Style="{StaticResource AccentButtonStyle}" Visibility="{x:Bind Model.HasUpdate, Mode=OneWay}" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.About}" />
+            <Grid ColumnDefinitions="Auto,*,Auto" Style="{StaticResource Card}">
+                <Image Width="32" Height="32" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Source="ms-appx:///Assets/Syncliko.png" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind c:Texts.AppName}" />
+                    <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.License}" />
+                </StackPanel>
+                <HyperlinkButton Grid.Column="2" VerticalAlignment="Center" Content="{x:Bind c:Texts.Website}" NavigateUri="https://kdanet.github.io/syncliko/" />
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

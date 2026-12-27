@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>Syncliko</short>
+  <description>Lets your own devices connect to share the clipboard and files.</description>
+  <port protocol="tcp" port="47833"/>
+  <include service="mdns"/>
+</service>

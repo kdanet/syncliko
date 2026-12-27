@@ -1,0 +1,12 @@
+[Unit]
+Description=Syncliko, one clipboard for all your devices
+Documentation=https://kdanet.github.io/syncliko/
+
+[Service]
+ExecStart=/usr/bin/syncliko run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

@@ -2,6 +2,21 @@ import AppKit
 import SwiftUI
 import SynclikoProtocol
 
+/// The selected clip. By id, so that one arriving meanwhile doesn't move the selection to another. If it goes, the one now in its place is selected.
+struct ClipSelection: Equatable {
+    private(set) var id: HistoryItem.ID?
+    private var index = 0
+
+    func index(in items: [HistoryItem]) -> Int { items.firstIndex { $0.id == id } ?? min(index, max(items.count - 1, 0)) }
+
+    mutating func move(to index: Int, in items: [HistoryItem]) {
+        (self.index, id) = (index, items.indices.contains(index) ? items[index].id : nil)
+    }
+
+    /// The list has changed.
+    mutating func keep(in items: [HistoryItem]) { move(to: index(in: items), in: items) }
+}
+
 /// Recent clips with search, pinning and undo. Shown in the menu, in the quick-paste panel and, for people who hide
 /// the menu bar icon, in the Settings window.
 struct RecentClips: View {
@@ -20,46 +35,118 @@ struct RecentClips: View {
     var menuHeight: CGFloat = 330
     /// Takes the clicked clip instead of copying it.
     var onPick: ((HistoryItem) -> Void)?
+    /// In quick paste: copies the clip and leaves pasting to the user.
+    var onCopy: ((HistoryItem) -> Void)?
+    /// In quick paste: what the held shortcut does.
+    var keys: PanelKeys?
     @State private var isSearching = false
     @State private var query = ""
     @State private var showsShortcuts = false
-    /// The clip Return takes, moved with the arrow keys; nil is the first one.
-    @State private var selectedID: HistoryItem.ID?
+    /// The clip Return takes, moved with the arrow keys.
+    @State private var selection = ClipSelection()
     /// Copied from the keyboard, to show the same check mark as after a click.
     @State private var confirmed: HistoryItem.ID?
     @FocusState private var searchFocused: Bool
+    /// Long texts that have the needle further down, with the words around it.
+    @State private var deep = DeepSearch()
+
+    private struct DeepSearch: Equatable {
+        var needle = ""
+        var excerpts: [HistoryItem.ID: String] = [:]
+        var isDone = false
+    }
+    private struct DeepKey: Equatable { let needle: String, clips: [HistoryItem.ID] }
 
     private var searchOpen: Bool { style == .panel || (isSearching && !model.history.isEmpty) }
-    private var needle: String { searchOpen ? query.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
+    private var needle: String { searchOpen ? HistoryItem.oneLine(query) : "" }
 
     /// Pinned clips first, newest first within each group. A search never looks inside hidden clips: finding one
     /// by its text would give the text away.
     private var items: [HistoryItem] {
         let found = needle.isEmpty ? model.history : model.history.filter {
-            !(model.hidesSecrets && $0.clip.header.sensitive) && $0.matches(needle)
+            !isSecret($0) && ($0.matches(needle) || deepExcerpt($0) != nil)
         }
         return found.filter(\.pinned) + found.filter { !$0.pinned }
     }
 
-    /// Where the selection is now. By id, so that a clip arriving meanwhile doesn't move it to another one.
-    private var selection: Int { items.firstIndex { $0.id == selectedID } ?? 0 }
+    private func isSecret(_ item: HistoryItem) -> Bool { model.hidesSecrets && item.clip.header.sensitive }
+    private func deepExcerpt(_ item: HistoryItem) -> String? { deep.needle == needle ? deep.excerpts[item.id] : nil }
+    /// What the row shows if the beginning of the clip doesn't have what was found.
+    private func excerpt(_ item: HistoryItem) -> String? { needle.isEmpty ? nil : deepExcerpt(item) ?? item.excerpt(around: needle) }
+    private var isLookingDeeper: Bool {
+        !needle.isEmpty && !(deep.needle == needle && deep.isDone) && model.history.contains { $0.isLong && !isSecret($0) }
+    }
+
+    /// The list and where the selection is in it. Made once for each redraw: a search goes through all clips.
+    private struct Shown {
+        let items: [HistoryItem], index: Int
+        var selected: HistoryItem? { items.indices.contains(index) ? items[index] : nil }
+    }
+    private var shown: Shown {
+        let items = items
+        return Shown(items: items, index: selection.index(in: items))
+    }
+    private struct ListKey: Equatable { let needle: String, clips: [HistoryItem.ID] }
 
     var body: some View {
+        let shown = shown
+        Group {
+            if style == .panel {
+                HStack(spacing: 0) {
+                    list(shown).frame(width: QuickPasteView.listWidth)
+                    if model.quickPaste.showsPreview {
+                        Divider()
+                        preview(shown).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .background { panelShortcuts }
+                .onChange(of: keys?.count, initial: true) { keys?.take().forEach(follow) }
+            } else {
+                list(shown)
+            }
+        }
+        .onChange(of: ListKey(needle: needle, clips: shown.items.map(\.id)), initial: true) { old, new in
+            // Other words, another list: from the top. Without a selection to be seen it stays there, too.
+            if old.needle != new.needle || (style != .panel && new.needle.isEmpty) { selection = ClipSelection() }
+            selection.keep(in: items)
+        }
+        .task(id: DeepKey(needle: needle, clips: needle.isEmpty ? [] : model.history.map(\.id))) { await lookDeeper() }
+    }
+
+    private func list(_ shown: Shown) -> some View {
         VStack(alignment: .leading, spacing: style == .panel ? 0 : 2) {
             if style == .panel {
                 panelSearchField
                 Divider()
-                content
+                content(shown)
                 panelFooter
             } else {
                 header
                 if searchOpen { searchField }
-                content
+                content(shown)
             }
         }
         .onModifierKeysChanged(mask: .command) { _, keys in showsShortcuts = keys.contains(.command) }
         .animation(.smooth(duration: 0.2), value: searchOpen)
-        .onAppear { if style == .panel { selectedID = items.first?.id } }
+    }
+
+    /// Looks through the long texts in the background, the shorter ones first. What was found stays while more is looked at.
+    private func lookDeeper() async {
+        let needle = needle
+        guard !needle.isEmpty else { return deep = DeepSearch() }
+        let known = deep.needle == needle ? deep.excerpts : [:]
+        deep = DeepSearch(needle: needle, excerpts: known)
+        let clips = model.history.filter { $0.isLong && !isSecret($0) && !$0.matches(needle) && known[$0.id] == nil }.sorted { $0.clip.content.count < $1.clip.content.count }
+        // Not for every letter of a word.
+        if !clips.isEmpty { try? await Task.sleep(for: .milliseconds(120)) }
+        for clip in clips {
+            if Task.isCancelled { return }
+            let content = clip.clip.content
+            let excerpt = await Task.detached(priority: .userInitiated) { HistoryItem.excerpt(of: content, around: needle) }.value
+            if Task.isCancelled { return }
+            if let excerpt { deep.excerpts[clip.id] = excerpt }
+        }
+        if !Task.isCancelled { deep.isDone = true }
     }
 
     // MARK: Header
@@ -116,14 +203,14 @@ struct RecentClips: View {
     }
 
     private func moveSelection(_ step: Int) -> KeyPress.Result {
-        guard !items.isEmpty else { return .ignored }
-        selectedID = items[min(max(selection + step, 0), items.count - 1)].id
+        let shown = shown
+        guard !shown.items.isEmpty else { return .ignored }
+        selection.move(to: min(max(shown.index + step, 0), shown.items.count - 1), in: shown.items)
         return .handled
     }
 
     private func takeSelection() {
-        guard items.indices.contains(selection) else { return }
-        let item = items[selection]
+        guard let item = shown.selected else { return }
         if let onPick { return onPick(item) }
         model.restore(item)
         confirmed = item.id
@@ -133,10 +220,45 @@ struct RecentClips: View {
         }
     }
 
+    // MARK: Keys in quick paste
+
+    /// The shortcut pressed again while it's held goes down the list and starts over at the end; letting go picks.
+    private func follow(_ key: PanelKeys.Key) {
+        switch key {
+        case .next:
+            let shown = shown
+            guard !shown.items.isEmpty else { return }
+            selection.move(to: (shown.index + 1) % shown.items.count, in: shown.items)
+        case .pick: takeSelection()
+        }
+    }
+
+    /// A shortcut belongs to a button, and this one has no room on the panel. The same action is on every row for the pointer.
+    private var panelShortcuts: some View {
+        Button("Pin") { withSelection { model.togglePin($0) } }
+            .keyboardShortcut("p", modifiers: .command)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func withSelection(_ action: (HistoryItem) -> Void) {
+        if let item = shown.selected { withAnimation(.smooth) { action(item) } }
+    }
+
+    /// Of the selected clip, wherever the pointer is: that is the one the keys are for.
+    @ViewBuilder private func preview(_ shown: Shown) -> some View {
+        if let item = shown.selected {
+            ClipPreview(item: item).id(item.id)
+        } else {
+            Color.clear
+        }
+    }
+
     private func closeSearch() {
         isSearching = false
         query = ""
-        selectedID = nil
+        selection = ClipSelection()
     }
 
     private var searchField: some View {
@@ -162,7 +284,18 @@ struct RecentClips: View {
             .onSubmit(takeSelection)
             .onKeyPress(.downArrow) { moveSelection(1) }
             .onKeyPress(.upArrow) { moveSelection(-1) }
-            .onChange(of: query) { selectedID = items.first?.id }
+            .onKeyPress(keys: [.return], phases: .down) { press in
+                guard let onCopy, press.modifiers.intersection([.control, .option, .shift, .command]) == .option, let item = shown.selected else { return .ignored }
+                onCopy(item)
+                return .handled
+            }
+            // Here, because a button never gets ⌘⌫: it would clear the search. Esc does that, too, and ⌘Z brings the clips back.
+            // The next one takes the place of a deleted one, so several can go one after another.
+            .onKeyPress(phases: .down) { press in
+                guard style == .panel, press.modifiers.contains(.command), ["\u{7F}", "\u{8}"].contains(press.key.character) else { return .ignored }
+                withSelection { model.delete($0) }
+                return .handled
+            }
     }
 
     @ViewBuilder private var clearButton: some View {
@@ -187,6 +320,13 @@ struct RecentClips: View {
                     return .handled
                 }
             clearButton
+            Button { model.quickPaste.togglePreview() } label: {
+                Image(systemName: "sidebar.right").font(.system(size: 14)).foregroundStyle(model.quickPaste.showsPreview ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("y", modifiers: .command)
+            .help("Preview (⌘Y)")
+            .accessibilityLabel("Preview")
         }
         .padding(.horizontal, 16)
         .frame(height: 52)
@@ -218,7 +358,7 @@ struct RecentClips: View {
                 .font(.system(size: 22)).foregroundStyle(.tertiary).accessibilityHidden(true)
             Group {
                 if !model.history.isEmpty {
-                    Text("Nothing found")
+                    if isLookingDeeper { Text("Searching…") } else { Text("Nothing found") }
                 } else if let gap = model.recentGap {
                     Text(gap.explanation)
                     GapButton(gap: gap)
@@ -235,42 +375,42 @@ struct RecentClips: View {
 
     // MARK: List
 
-    @ViewBuilder private var content: some View {
-        if style == .panel, items.isEmpty {
+    @ViewBuilder private func content(_ shown: Shown) -> some View {
+        if style == .panel, shown.items.isEmpty {
             panelMessage
         } else if model.history.isEmpty {
             EmptyRow(icon: "doc.on.clipboard", text: model.historyLimit == 0
                 ? "Recent is off. Copies still sync; they just aren’t kept here."
                 : "Copy something on any of your devices and it shows up here.")
             if style == .window { Spacer(minLength: 0) }
-        } else if items.isEmpty {
-            EmptyRow(icon: "magnifyingglass", text: "Nothing found")
+        } else if shown.items.isEmpty {
+            EmptyRow(icon: "magnifyingglass", text: isLookingDeeper ? "Searching…" : "Nothing found")
             if style == .window { Spacer(minLength: 0) }
         } else {
             switch style {
-            case .menu: ScrollViewReader { scroll in FittingScrollView(maxHeight: menuHeight) { rows }.onChange(of: selection) { follow(scroll) } }
-            case .window: ScrollViewReader { scroll in ScrollView { rows.padding(.bottom, 12) }.onChange(of: selection) { follow(scroll) } }
-            case .panel: ScrollViewReader { scroll in ScrollView { rows.padding(.vertical, 6) }.onChange(of: selection) { follow(scroll) } }
+            case .menu: ScrollViewReader { scroll in FittingScrollView(maxHeight: menuHeight) { rows(shown) }.onChange(of: shown.index) { follow(scroll) } }
+            case .window: ScrollViewReader { scroll in ScrollView { rows(shown).padding(.bottom, 12) }.onChange(of: shown.index) { follow(scroll) } }
+            case .panel: ScrollViewReader { scroll in ScrollView { rows(shown).padding(.vertical, 6) }.onChange(of: shown.index) { follow(scroll) } }
             }
         }
     }
 
     private func follow(_ scroll: ScrollViewProxy) {
-        if searchOpen, items.indices.contains(selection) { scroll.scrollTo(items[selection].id) }
+        if searchOpen, let item = shown.selected { scroll.scrollTo(item.id) }
     }
 
-    private var rows: some View {
+    private func rows(_ shown: Shown) -> some View {
         // Refreshes "5 min ago" while the list is on screen, and only then.
         TimelineView(.periodic(from: .now, by: 30)) { context in
             VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                ForEach(Array(shown.items.enumerated()), id: \.element.id) { index, item in
                     ClipRow(item: item, now: context.date, number: index < 9 ? index + 1 : nil, showsNumber: showsShortcuts || style == .panel,
-                            isSelected: index == selection && (style == .panel || !needle.isEmpty), isConfirmed: confirmed == item.id, onPick: onPick)
+                            isSelected: index == shown.index && (style == .panel || !needle.isEmpty), isConfirmed: confirmed == item.id, excerpt: excerpt(item), onPick: onPick, onCopy: onCopy)
                         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
                 }
             }
             .padding(.horizontal, 6)
-            .animation(.smooth(duration: 0.25), value: items)
+            .animation(.smooth(duration: 0.25), value: shown.items)
         }
     }
 }
@@ -323,8 +463,11 @@ struct ClipRow: View {
     let showsNumber: Bool
     let isSelected: Bool
     let isConfirmed: Bool
+    /// The words found by a search, if they aren't at the beginning.
+    let excerpt: String?
     /// Set in quick paste.
     let onPick: ((HistoryItem) -> Void)?
+    let onCopy: ((HistoryItem) -> Void)?
     /// What rows in quick paste are high: they have one line of text, so the panel's height follows from their number.
     static let pickHeight: CGFloat = 48
     @State private var hovering = false
@@ -415,13 +558,13 @@ struct ClipRow: View {
 
     // MARK: Actions
 
-    /// Over the end of the row, so its text doesn't reflow under the pointer.
+    /// Over the end of the row, so its text doesn't reflow under the pointer. The keys are only for the selected row.
     private var actions: some View {
         HStack(spacing: 2) {
             if isSecret { IconAction(revealed ? "Hide" : "Show", symbol: revealed ? "eye.slash" : "eye") { revealed.toggle() } }
             if canOpen { IconAction("Open", symbol: "arrow.up.forward.square") { model.open(item) } }
-            IconAction(item.pinned ? "Unpin" : "Pin", symbol: item.pinned ? "pin.slash" : "pin") { withAnimation(.smooth) { model.togglePin(item) } }
-            IconAction("Delete", symbol: "trash") { withAnimation(.smooth) { model.delete(item) } }
+            IconAction(item.pinned ? "Unpin" : "Pin", symbol: item.pinned ? "pin.slash" : "pin", shortcut: isEmphasized ? "⌘P" : nil) { withAnimation(.smooth) { model.togglePin(item) } }
+            IconAction("Delete", symbol: "trash", shortcut: isEmphasized ? "⌘⌫" : nil) { withAnimation(.smooth) { model.delete(item) } }
         }
         .padding(2)
         .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -431,6 +574,7 @@ struct ClipRow: View {
 
     @ViewBuilder private var menuActions: some View {
         Button(isPicking ? "Paste" : "Copy", action: copy)
+        if let onCopy { Button(isEmphasized ? "Copy Without Pasting (⌥↩)" : "Copy Without Pasting") { onCopy(item) } }
         if canOpen { Button("Open") { model.open(item) } }
         if isSecret { Button(revealed ? "Hide" : "Show") { revealed.toggle() } }
         Button(item.pinned ? "Unpin" : "Pin") { model.togglePin(item) }
@@ -497,6 +641,7 @@ struct ClipRow: View {
 
     private var title: String {
         if isHidden { return String(localized: "Password or code") }
+        if let excerpt { return excerpt }
         switch item.clip.kind {
         case .image:
             return String(localized: "Image · \(ByteCountFormatter.string(fromByteCount: Int64(item.clip.header.size), countStyle: .file))")
@@ -535,12 +680,14 @@ private struct NumberShortcut: ViewModifier {
 struct IconAction: View {
     let title: LocalizedStringKey
     let symbol: String
+    let shortcut: String?
     let action: () -> Void
     @State private var hovering = false
 
-    init(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) {
+    init(_ title: LocalizedStringKey, symbol: String, shortcut: String? = nil, action: @escaping () -> Void) {
         self.title = title
         self.symbol = symbol
+        self.shortcut = shortcut
         self.action = action
     }
 
@@ -555,7 +702,7 @@ struct IconAction: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(title)
+        .help(shortcut.map { Text("\(Text(title)) (\($0))") } ?? Text(title))
         .accessibilityLabel(title)
     }
 }

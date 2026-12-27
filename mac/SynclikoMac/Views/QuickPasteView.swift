@@ -6,11 +6,23 @@ struct QuickPasteView: View {
     /// shrinks with every letter typed in the search is hard to read.
     let clips: Int
     let onPick: (HistoryItem) -> Void
+    var onCopy: (HistoryItem) -> Void = { _ in }
+    var keys: PanelKeys?
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        RecentClips(style: .panel, onPick: onPick)
-            .frame(width: 560, height: Self.height(clips: clips))
+        let size = Self.size(clips: clips, preview: model.quickPaste.showsPreview)
+        RecentClips(style: .panel, onPick: onPick, onCopy: onCopy, keys: keys)
+            .frame(width: size.width, height: size.height)
             .modifier(PanelEdge())
+    }
+
+    static let listWidth: CGFloat = 560
+
+    /// The preview goes next to the list and needs some height of its own.
+    static func size(clips: Int, preview: Bool) -> CGSize {
+        let height = height(clips: clips)
+        return preview ? CGSize(width: listWidth + 361, height: max(height, 380)) : CGSize(width: listWidth, height: height)
     }
 
     static func height(clips: Int) -> CGFloat {

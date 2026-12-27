@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Send with Syncliko
+Name[ru]=Отправить через Syncliko
+Exec=syncliko-window %F
+Icon-Name=io.github.kdanet.Syncliko
+Selection=notnone
+Extensions=any;

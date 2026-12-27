@@ -35,6 +35,16 @@ enum ImageTranscoder {
         ] as CFDictionary)
     }
 
+    /// As it's seen, with its EXIF orientation. Doesn't decode the image.
+    static func pixelSize(_ data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else { return nil }
+        let isTurned = ((properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5
+        return isTurned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
     /// The full-size image with its EXIF orientation applied.
     private static func uprightImage(_ source: CGImageSource) -> CGImage? {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]

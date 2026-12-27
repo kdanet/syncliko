@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The window: XAML and what only Windows can do. Everything else is in Syncliko.Window.Core. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>SynclikoWindow</AssemblyName>
+    <!-- Not Syncliko.Window: that name would hide the class Window. -->
+    <RootNamespace>Syncliko.Ui</RootNamespace>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <!-- Unpackaged, with .NET and the Windows App SDK in its own folder: nothing else has to be installed. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <!-- Without it "dotnet publish" leaves out the compiled XAML of an unpackaged app. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/Syncliko.ico</ApplicationIcon>
+    <AssemblyTitle>Syncliko</AssemblyTitle>
+    <SatelliteResourceLanguages>en;ru</SatelliteResourceLanguages>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only the part with WinUI: the whole SDK would add machine learning and widgets to the installer. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <ProjectReference Include="../Syncliko.Window.Core/Syncliko.Window.Core.csproj" />
+    <Content Include="Assets/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

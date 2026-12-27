@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.7.0-beta.1</Version>
+    <!-- "0.7.0-beta.1" without the commit: it is shown and compared. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <Company>Syncliko</Company>
+    <Product>Syncliko</Product>
+    <!-- Lets the Windows projects without XAML compile on Linux and macOS, too. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+</Project>

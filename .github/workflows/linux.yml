@@ -1,0 +1,62 @@
+name: Linux
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+  pull_request:
+    paths: ["linux/**", "protocol/**", ".github/workflows/linux.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    # The oldest system with GTK 4.14, so the packages run on everything newer.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev musl-tools
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$(uname -m)-unknown-linux-musl"
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "The tag $GITHUB_REF_NAME doesn't match version $version"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - run: cargo test --locked -p syncliko-protocol -p syncliko-net -p syncliko-desktop -p syncliko
+
+      - name: Packages
+        run: packaging/build.sh "${{ steps.version.outputs.version }}"
+
+      - name: The package installs and starts
+        run: |
+          sudo apt-get install -y ../dist/linux/*.deb
+          test "$(syncliko --version)" = "syncliko ${{ steps.version.outputs.version }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Syncliko-linux-${{ matrix.arch }}
+          path: dist/linux/*
+          if-no-files-found: error

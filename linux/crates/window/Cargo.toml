@@ -1,0 +1,13 @@
+[package]
+name = "syncliko-window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Syncliko window for Linux"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+serde_json.workspace = true
+qrcode = { version = "0.14", default-features = false }
+async-channel = "2"

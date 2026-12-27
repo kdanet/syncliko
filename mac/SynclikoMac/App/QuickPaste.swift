@@ -1,6 +1,28 @@
 import AppKit
+import Carbon
 import Observation
 import SwiftUI
+
+/// What the held shortcut does in the panel, in order. The view takes it from here: it knows the list and what is selected.
+@MainActor
+@Observable
+final class PanelKeys {
+    enum Key { case next, pick }
+
+    /// Goes up with every key.
+    private(set) var count = 0
+    @ObservationIgnored private var waiting: [Key] = []
+
+    func send(_ key: Key) {
+        waiting.append(key)
+        count += 1
+    }
+
+    func take() -> [Key] {
+        defer { waiting = [] }
+        return waiting
+    }
+}
 
 /// Quick paste: a shortcut that shows Recent over whatever app is in front and pastes the picked clip there.
 @MainActor
@@ -27,22 +49,41 @@ final class QuickPaste {
         }
     }
     var isOn: Bool { shortcut != nil }
+    /// The selected clip in full next to the list; stays as the user left it.
+    private(set) var showsPreview = false
 
     /// False in UI previews: no shortcut, no saved settings.
     private let enabled: Bool
-    private static let key = "quickPasteShortcut"
+    private static let key = "quickPasteShortcut", previewKey = "quickPastePreview"
     @ObservationIgnored private weak var model: AppModel?
-    @ObservationIgnored private lazy var hotKey = HotKey { [weak self] in self?.toggle() }
+    @ObservationIgnored private lazy var hotKey = HotKey { [weak self] in self?.shortcutPressed() }
     @ObservationIgnored private var voiceOver: NSKeyValueObservation?
     @ObservationIgnored private var panel: FloatingPanel?
     @ObservationIgnored private var notice: FloatingPanel?
+    @ObservationIgnored private var keys = PanelKeys()
+    /// How many clips there were when the panel opened; its height comes from that.
+    @ObservationIgnored private var clips = 0
+    /// It opened over Spotlight or the like. That isn't the active app, so ⌘V would go to the one behind it.
+    @ObservationIgnored private var isOverFloatingApp = false
+
+    /// After the shortcut opened the panel and as long as its ⌃⌥ stay down, it works like ⌘Tab.
+    private enum Hold { case none, opened, cycling }
+    @ObservationIgnored private var hold = Hold.none
+    @ObservationIgnored private var holdTimer: Timer?
+    /// Tests press them here.
+    @ObservationIgnored var heldModifiers: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
+    /// And keep the panel off the screen here.
+    @ObservationIgnored var present: (FloatingPanel) -> Void = { $0.show() }
 
     init(enabled: Bool = true) {
         self.enabled = enabled
         // Saved as "" when it was cleared.
         let saved = enabled ? UserDefaults.standard.string(forKey: Self.key) : nil
         choice = saved.map { KeyShortcut(saved: $0).map(Choice.custom) ?? .off } ?? .standard
-        if enabled { isVoiceOverOn = NSWorkspace.shared.isVoiceOverEnabled }
+        if enabled {
+            isVoiceOverOn = NSWorkspace.shared.isVoiceOverEnabled
+            showsPreview = UserDefaults.standard.bool(forKey: Self.previewKey)
+        }
     }
 
     func start(_ model: AppModel) {
@@ -74,8 +115,56 @@ final class QuickPaste {
 
     // MARK: Panel
 
-    func toggle() {
-        if !close() { open() }
+    /// Opens the panel. Pressed again with the modifiers still down, it goes to the next clip, and letting go of them picks
+    /// that one; otherwise it closes the panel.
+    func shortcutPressed() {
+        if panel != nil, hold != .none {
+            hold = .cycling
+            return keys.send(.next)
+        }
+        if close() { return }
+        open()
+        guard panel != nil, let modifiers = shortcut?.modifiers, !modifiers.isEmpty else { return }
+        hold = .opened
+        // Looked up rather than told by events: those come only once the panel has the keyboard, and a quick hand is faster.
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkHold(modifiers) } }
+        RunLoop.main.add(timer, forMode: .common)
+        holdTimer = timer
+    }
+
+    private func checkHold(_ modifiers: NSEvent.ModifierFlags) {
+        let held = heldModifiers().intersection(modifiers)
+        switch hold {
+        case .none: endHold()
+        case .opened: if held != modifiers { endHold() }
+        // All of them: a ⌃ still down would turn ⌘V into something else in some apps.
+        case .cycling: if held.isEmpty { endHold(); keys.send(.pick) }
+        }
+    }
+
+    /// With the shortcut's modifiers down, Esc and Return mean nothing to the search field, or something else.
+    private func handle(_ event: NSEvent) -> Bool {
+        guard hold != .none else { return false }
+        switch Int(event.keyCode) {
+        // Whatever is in the search field: the hand is about to let go, and that would pick.
+        case kVK_Escape: _ = close()
+        // Picks on letting go: before that, ⌘V would come out as ⌃⌥⌘V.
+        case kVK_Return, kVK_ANSI_KeypadEnter: hold = .cycling
+        default: return false
+        }
+        return true
+    }
+
+    private func endHold() {
+        hold = .none
+        holdTimer?.invalidate()
+        holdTimer = nil
+    }
+
+    func togglePreview() {
+        showsPreview.toggle()
+        if enabled { UserDefaults.standard.set(showsPreview, forKey: Self.previewKey) }
+        panel?.resize(to: QuickPasteView.size(clips: clips, preview: showsPreview))
     }
 
     /// False if it isn't open.
@@ -88,23 +177,38 @@ final class QuickPaste {
     func open() {
         guard let model, panel == nil else { return }
         notice?.close()
+        // Before the panel takes the keyboard.
+        isOverFloatingApp = !AppEnvironment.isUnderTest && NSWorkspace.shared.frontmostApplication.map(Pasting.isBehindAnother) == true
         model.refreshPasteboardAccess()
-        let panel = FloatingPanel(QuickPasteView(clips: model.history.count, onPick: { [weak self] in self?.pick($0) }).environment(model), takesKeyboard: true)
-        panel.onClose = { [weak self] in self?.panel = nil }
+        clips = model.history.count
+        keys = PanelKeys()
+        let view = QuickPasteView(clips: clips, onPick: { [weak self] in self?.pick($0) }, onCopy: { [weak self] in self?.copy($0) }, keys: keys)
+        let panel = FloatingPanel(view.environment(model), takesKeyboard: true)
+        panel.onKey = { [weak self] in self?.handle($0) ?? false }
+        panel.onClose = { [weak self] in
+            self?.panel = nil
+            self?.endHold()
+        }
         self.panel = panel
-        panel.show()
+        present(panel)
     }
 
     private func pick(_ item: HistoryItem) {
         model?.restore(item)
         panel?.close()
         // Syncliko didn't become the active app, so this is where the user was. (Unless that was Syncliko's own window.)
-        guard !AppEnvironment.isUnderTest, let app = NSWorkspace.shared.frontmostApplication, app != .current else {
+        guard !AppEnvironment.isUnderTest, let app = NSWorkspace.shared.frontmostApplication, app != .current, !isOverFloatingApp else {
             return showNotice(offersPasting: false)
         }
         guard Pasting.isAllowed(in: app) else { return showNotice(offersPasting: true) }
         // Once the closed panel has given the keyboard back.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { Pasting.pressCommandV() }
+    }
+
+    private func copy(_ item: HistoryItem) {
+        model?.restore(item)
+        panel?.close()
+        showNotice(offersPasting: false)
     }
 
     // MARK: Pasting
@@ -115,7 +219,7 @@ final class QuickPaste {
         let notice = FloatingPanel(view, takesKeyboard: false)
         notice.onClose = { [weak self] in self?.notice = nil }
         self.notice = notice
-        notice.show()
+        present(notice)
         AccessibilityNotification.Announcement(String(localized: "Copied. Press ⌘V to paste")).post()
     }
 
@@ -138,6 +242,7 @@ final class QuickPaste {
     }
 
     func setPreview(_ panel: FloatingPanel?) { self.panel = panel }
+    func setPreview(showsPreview: Bool) { self.showsPreview = showsPreview }
     #endif
 }
 
@@ -145,6 +250,8 @@ final class QuickPaste {
 /// user works in stays in front. Shown once; every opening makes a new one, so nothing is left from the last time.
 final class FloatingPanel: NSPanel {
     var onClose: () -> Void = {}
+    /// Gets every key before the content does; true if that was all.
+    var onKey: (NSEvent) -> Bool = { _ in false }
     private let takesKeyboard: Bool
     private var isClosed = false
 
@@ -155,6 +262,7 @@ final class FloatingPanel: NSPanel {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "Syncliko" // for VoiceOver
         isFloatingPanel = true
+        level = .statusBar // above Spotlight and other apps' floating windows
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -167,6 +275,7 @@ final class FloatingPanel: NSPanel {
         background.state = .active // as in a key window of the active app
         background.maskImage = Self.mask(radius: Self.cornerRadius)
         host.frame = frame
+        for view in [background, host] { view.autoresizingMask = [.width, .height] }
         // Next to the background, not in it: there its greys would be mixed with whatever the panel floats over.
         let content = NSView(frame: frame)
         content.subviews = [background, host]
@@ -198,7 +307,35 @@ final class FloatingPanel: NSPanel {
         NSPoint(x: (screen.midX - size.width / 2).rounded(), y: max(screen.minY, (screen.maxY - screen.height * 0.2 - size.height).rounded()))
     }
 
+    /// The top left corner stays where it is, unless the panel would leave the screen.
+    func resize(to size: NSSize) {
+        setFrame(Self.frame(frame, resizedTo: size, on: screen?.visibleFrame), display: true)
+        invalidateShadow()
+    }
+
+    static func frame(_ frame: NSRect, resizedTo size: NSSize, on screen: NSRect?) -> NSRect {
+        var new = NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height)
+        if let screen {
+            new.origin.x = max(screen.minX, min(new.minX, screen.maxX - size.width))
+            new.origin.y = max(screen.minY, new.minY)
+        }
+        return new
+    }
+
     override var canBecomeKey: Bool { takesKeyboard }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        if onKey(event) { return }
+        // Esc is Esc, also with a key of the shortcut still down: ⌥⎋ would complete words, and ⌃⎋ do nothing.
+        super.sendEvent(Int(event.keyCode) == kVK_Escape ? Self.withoutModifiers(event) : event)
+    }
+
+    private static func withoutModifiers(_ event: NSEvent) -> NSEvent {
+        guard !event.modifierFlags.isDisjoint(with: [.control, .option, .shift]) else { return event }
+        return NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: [], timestamp: event.timestamp, windowNumber: event.windowNumber,
+                                context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
+    }
 
     /// Esc.
     override func cancelOperation(_ sender: Any?) { close() }

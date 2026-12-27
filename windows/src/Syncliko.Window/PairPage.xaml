@@ -1,0 +1,128 @@
+<Page
+    x:Class="Syncliko.Ui.PairPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:Syncliko.Client">
+    <Page.Resources>
+        <DataTemplate x:Key="FoundTemplate" x:DataType="c:FoundRow">
+            <Button AutomationProperties.Name="{x:Bind Name}" Click="{x:Bind Join}" Style="{StaticResource CardButton}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                    <FontIcon FontSize="20" Glyph="&#xE7F8;" />
+                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Name}" TextWrapping="Wrap" />
+                    <FontIcon Grid.Column="2" FontSize="12" Glyph="&#xE76C;" />
+                </Grid>
+            </Button>
+        </DataTemplate>
+        <ItemsPanelTemplate x:Key="Rows">
+            <StackPanel Spacing="4" />
+        </ItemsPanelTemplate>
+    </Page.Resources>
+    <ScrollViewer x:Name="Scroller">
+        <Grid MaxWidth="560" Margin="24,12,24,24">
+
+            <!-- Which way? -->
+            <StackPanel Spacing="4" Visibility="{x:Bind Model.IsWays, Mode=OneWay}">
+                <TextBlock Margin="0,0,0,12" Style="{StaticResource PageTitle}" Text="{x:Bind c:Texts.AddDevice}" />
+                <Button x:Name="PhoneButton" AutomationProperties.HelpText="{x:Bind c:Texts.WayPhoneNote}" AutomationProperties.Name="{x:Bind c:Texts.WayPhone}" Click="{x:Bind Model.ShowCode}" Style="{StaticResource CardButton}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                        <FontIcon FontSize="20" Glyph="&#xE8EA;" />
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="{x:Bind c:Texts.WayPhone}" TextWrapping="Wrap" />
+                            <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.WayPhoneNote}" />
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" FontSize="12" Glyph="&#xE76C;" />
+                    </Grid>
+                </Button>
+                <Button AutomationProperties.HelpText="{x:Bind c:Texts.WayNearbyNote}" AutomationProperties.Name="{x:Bind c:Texts.WayNearby}" Click="{x:Bind Model.FindNearby}" Style="{StaticResource CardButton}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                        <FontIcon FontSize="20" Glyph="&#xE7F8;" />
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="{x:Bind c:Texts.WayNearby}" TextWrapping="Wrap" />
+                            <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.WayNearbyNote}" />
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" FontSize="12" Glyph="&#xE76C;" />
+                    </Grid>
+                </Button>
+                <Button AutomationProperties.HelpText="{x:Bind c:Texts.WayInviteNote}" AutomationProperties.Name="{x:Bind c:Texts.WayInvite}" Click="{x:Bind Model.PasteInvite}" Style="{StaticResource CardButton}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                        <FontIcon FontSize="20" Glyph="&#xE77F;" />
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="{x:Bind c:Texts.WayInvite}" TextWrapping="Wrap" />
+                            <TextBlock Style="{StaticResource Note}" Text="{x:Bind c:Texts.WayInviteNote}" />
+                        </StackPanel>
+                        <FontIcon Grid.Column="2" FontSize="12" Glyph="&#xE76C;" />
+                    </Grid>
+                </Button>
+            </StackPanel>
+
+            <!-- An invite from the other device -->
+            <StackPanel Spacing="12" Visibility="{x:Bind Model.IsInvite, Mode=OneWay}">
+                <TextBlock Style="{StaticResource PageTitle}" Text="{x:Bind c:Texts.InviteTitle}" />
+                <TextBlock Text="{x:Bind c:Texts.InviteBody}" TextWrapping="Wrap" />
+                <TextBox x:Name="InviteBox" AutomationProperties.Name="{x:Bind c:Texts.InviteField}" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" KeyDown="OnInviteKey" PlaceholderText="syncliko://pair/…" Text="{x:Bind Model.InviteText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" />
+                <Button Click="{x:Bind Model.JoinInvite}" Content="{x:Bind c:Texts.Continue}" IsEnabled="{x:Bind Model.CanJoin, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" />
+            </StackPanel>
+
+            <!-- A computer nearby -->
+            <StackPanel Spacing="12" Visibility="{x:Bind Model.IsNearby, Mode=OneWay}">
+                <TextBlock Style="{StaticResource PageTitle}" Text="{x:Bind c:Texts.WayNearby}" />
+                <TextBlock Text="{x:Bind c:Texts.NearbyBody}" TextWrapping="Wrap" />
+                <Button x:Name="WaitButton" AutomationProperties.Name="{x:Bind c:Texts.LetFind}" Click="{x:Bind Model.WaitNearby}" Style="{StaticResource CardButton}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <TextBlock VerticalAlignment="Center" Text="{x:Bind c:Texts.LetFind}" TextWrapping="Wrap" />
+                        <FontIcon Grid.Column="1" FontSize="12" Glyph="&#xE76C;" />
+                    </Grid>
+                </Button>
+                <Grid Margin="0,12,0,0" ColumnDefinitions="*,Auto">
+                    <TextBlock AutomationProperties.HeadingLevel="Level2" Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind c:Texts.Found}" />
+                    <ProgressRing Grid.Column="1" Width="16" Height="16" AutomationProperties.Name="{x:Bind c:Texts.Searching}" IsActive="{x:Bind Model.IsNearby, Mode=OneWay}" />
+                </Grid>
+                <ItemsControl IsTabStop="False" ItemTemplate="{StaticResource FoundTemplate}" ItemsPanel="{StaticResource Rows}" ItemsSource="{x:Bind Model.Found}" />
+            </StackPanel>
+
+            <!-- Waiting for the other device or the agent -->
+            <StackPanel Margin="0,48,0,0" Spacing="16" Visibility="{x:Bind Model.IsBusy, Mode=OneWay}">
+                <ProgressRing IsActive="{x:Bind Model.IsBusy, Mode=OneWay}" />
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource PageTitle}" Text="{x:Bind Model.Title, Mode=OneWay}" TextAlignment="Center" />
+                <TextBlock HorizontalAlignment="Center" Text="{x:Bind Model.Body, Mode=OneWay}" TextAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- The code to scan: black on white in any theme, or cameras wouldn't read it -->
+            <StackPanel Spacing="16" Visibility="{x:Bind Model.IsCode, Mode=OneWay}">
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource PageTitle}" Text="{x:Bind Model.Title, Mode=OneWay}" TextAlignment="Center" />
+                <TextBlock HorizontalAlignment="Center" Text="{x:Bind Model.Body, Mode=OneWay}" TextAlignment="Center" TextWrapping="Wrap" />
+                <Border x:Name="CodeBorder" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Background="White" CornerRadius="{ThemeResource OverlayCornerRadius}">
+                    <Path x:Name="CodePath" Width="256" Height="256" Fill="Black" Stretch="Uniform" />
+                </Border>
+                <Button x:Name="CopyButton" HorizontalAlignment="Center" Click="{x:Bind Model.CopyInvite}" Content="{x:Bind Model.CopyText, Mode=OneWay}" />
+            </StackPanel>
+
+            <!-- The same digits on both? -->
+            <StackPanel Margin="0,24,0,0" Spacing="24" Visibility="{x:Bind Model.IsCompare, Mode=OneWay}">
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource PageTitle}" Text="{x:Bind Model.Title, Mode=OneWay}" TextAlignment="Center" />
+                <TextBlock HorizontalAlignment="Center" AutomationProperties.Name="{x:Bind Model.SpokenDigits, Mode=OneWay}" CharacterSpacing="40" IsTextSelectionEnabled="True" Style="{StaticResource TitleLargeTextBlockStyle}" Text="{x:Bind Model.Digits, Mode=OneWay}" Typography.NumeralAlignment="Tabular" />
+                <TextBlock HorizontalAlignment="Center" Text="{x:Bind Model.Body, Mode=OneWay}" TextAlignment="Center" TextWrapping="Wrap" />
+                <Grid HorizontalAlignment="Center" ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <Button x:Name="DeclineButton" MinWidth="120" HorizontalAlignment="Stretch" Click="{x:Bind Model.Decline}" Content="{x:Bind c:Texts.Decline}" />
+                    <Button Grid.Column="1" MinWidth="120" HorizontalAlignment="Stretch" Click="{x:Bind Model.Accept}" Content="{x:Bind c:Texts.Pair}" Style="{StaticResource AccentButtonStyle}" />
+                </Grid>
+            </StackPanel>
+
+            <!-- Paired -->
+            <StackPanel Margin="0,48,0,0" Spacing="16" Visibility="{x:Bind Model.IsFinished, Mode=OneWay}">
+                <FontIcon HorizontalAlignment="Center" FontSize="40" Foreground="{ThemeResource SystemFillColorSuccessBrush}" Glyph="&#xE73E;" />
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource PageTitle}" Text="{x:Bind Model.Title, Mode=OneWay}" TextAlignment="Center" />
+                <TextBlock HorizontalAlignment="Center" Text="{x:Bind Model.Body, Mode=OneWay}" TextAlignment="Center" TextWrapping="Wrap" />
+                <Button x:Name="FinishButton" MinWidth="120" HorizontalAlignment="Center" Click="{x:Bind Finish}" Content="{x:Bind c:Texts.Finish}" Style="{StaticResource AccentButtonStyle}" />
+            </StackPanel>
+
+            <!-- Not paired -->
+            <StackPanel Margin="0,48,0,0" Spacing="16" Visibility="{x:Bind Model.IsFailed, Mode=OneWay}">
+                <FontIcon HorizontalAlignment="Center" FontSize="40" Foreground="{ThemeResource SystemFillColorCautionBrush}" Glyph="&#xE7BA;" />
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource PageTitle}" Text="{x:Bind Model.Title, Mode=OneWay}" TextAlignment="Center" />
+                <TextBlock HorizontalAlignment="Center" Text="{x:Bind Model.Body, Mode=OneWay}" TextAlignment="Center" TextWrapping="Wrap" />
+                <Button x:Name="AgainButton" HorizontalAlignment="Center" Click="{x:Bind Model.StartAgain}" Content="{x:Bind c:Texts.StartAgain}" />
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

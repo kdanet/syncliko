@@ -4,6 +4,64 @@ Each release on [GitHub Releases](https://github.com/kdanet/syncliko/releases) c
 `Syncliko.apk` (Android) and `SHA256SUMS`. `scripts/release.sh` takes the release notes from the matching section
 below.
 
+## 0.7.0 — unreleased
+
+**Mac**
+
+- Quick paste works like ⌘Tab: keep ⌃⌥ down and press V again to go down the list, and let go to paste. Esc gives up, also
+  with ⌃⌥ still down.
+- The quick paste panel shows the selected clip in full next to the list, the text with its lines or the picture. ⌘Y or the
+  button in the search field turns the preview on and off.
+- In the panel, ⌘P pins the selected clip, ⌘⌫ deletes it, and ⌥↩ copies it without pasting.
+- Undo brings back everything deleted since it was offered, not only the last clip.
+- Search finds words anywhere in a long text, not only near its beginning, and shows what is around them. It finds a phrase
+  also where a line ends within it.
+- Opened over Spotlight, quick paste copies the clip and says so instead of pasting it into the app behind.
+- When a text expander puts back what was on the clipboard, that no longer counts as a new copy.
+
+**Android**
+
+- Search finds words anywhere in a long text, not only near its beginning, and shows what is around them. It ignores accents and finds
+  devices by name, too.
+
+## 0.7.0-beta.1 — 2026-12-27
+
+The first beta for Linux and Windows. It works with phones and Macs that have 0.6.0; nothing changes for them.
+
+**Windows**
+
+- A window for Windows 11, an icon in the taskbar, notifications and the `syncliko` command, in one installer.
+- Quick paste: press Win+Alt+V in any program, pick a clip, and it's pasted there.
+
+**Linux**
+
+- A window for GNOME and other desktops, a tray icon, notifications and the `syncliko` command, as packages for Debian, Ubuntu, Fedora
+  and Arch, and as one file for servers.
+- Quick paste: Ctrl+Alt+V in any program. On X11 it pastes by itself; on Wayland you switch it on in Settings, the desktop asks once, and
+  you press Ctrl+V yourself.
+- A server without a screen gets only what you send to it. What it sends waits for your OK.
+
+**Both**
+
+- Pair with a phone, a Mac or another computer by a code, an invite, or by picking a computer nearby. The rest of your devices know it
+  then.
+- Recent keeps what you copied lately, here and on your other devices: with search, pins, Undo and hidden passwords. Hold the keys of quick paste
+  and press V again to go down the list, and let go to paste.
+- Send files and folders; a folder goes as a zip. The last files stay in the list, and one that failed can be sent again.
+- Copies and files go directly between your devices, as before: no account, no server.
+- Looks for a new version on GitHub once a day and tells you. It doesn't install anything by itself, and can be switched off.
+
+**Not tried enough yet:** real PCs, above all sleep, Wi-Fi and notifications. Please [tell](https://github.com/kdanet/syncliko/issues) what
+goes wrong.
+
+## 0.6.1 — unreleased
+
+**Mac**
+
+- What a program puts on the clipboard only for a moment, such as a text expander does to paste, no longer goes to your other
+  devices or to Recent. Passwords still do.
+- The quick paste panel opens above Spotlight and other apps' floating windows.
+
 ## 0.6.0 — 2026-12-25
 
 Everything since 0.4.0; there was no release of 0.5.

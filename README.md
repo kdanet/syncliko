@@ -14,6 +14,9 @@ Website: https://kdanet.github.io/syncliko/
   or add `https://github.com/kdanet/syncliko` to [Obtainium](https://obtainium.imranr.dev) to get every update
   automatically. Release APKs are signed with one key; its certificate SHA-256 is
   `66:58:09:92:40:26:AF:C9:1A:0C:58:58:19:0B:1E:C5:0E:0D:31:6C:BB:B8:BE:8B:51:96:AB:EE:ED:95:15:C5`.
+- **Windows 11** and **Linux**: in beta, see the pre-releases among the
+  [releases](https://github.com/kdanet/syncliko/releases). They work with phones and Macs that have 0.6 or newer. More in
+  [`windows`](windows/README.md) and [`linux`](linux/README.md).
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
@@ -22,7 +25,9 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed.
 | Path | What |
 |---|---|
 | [`mac/Packages/SynclikoCore`](mac/Packages/SynclikoCore) `SynclikoNetwork`, [`android/core/network`](android/core/network) | Wire protocol v2, one network of any number of devices, in Swift and Kotlin |
-| [`protocol/network-vectors.json`](protocol/network-vectors.json) | Test vectors of version 2, for both implementations |
+| [`linux`](linux) | Rust: the reference for version 2, the service with the command line, the GTK 4 window, packages |
+| [`windows`](windows) | C#: the same network, the agent with the command line, the WinUI 3 window, the installer |
+| [`protocol/network-vectors.json`](protocol/network-vectors.json) | Test vectors of version 2, for all four implementations |
 | [`PROTOCOL.md`](PROTOCOL.md) | Wire protocol v1 (TLS 1.3 mutual auth with pinned certs, framing, pairing), for devices that have 0.5 or older |
 | [`protocol/vectors.json`](protocol/vectors.json) | Shared test vectors. The Swift and Kotlin implementations must both pass them |
 | [`mac/Packages/SynclikoCore`](mac/Packages/SynclikoCore) | Swift package: `SynclikoProtocol` (pure), `SynclikoTransport` (Network.framework), `syncliko-probe` CLI |
@@ -159,8 +164,10 @@ Interop test of the Kotlin client against the Swift server:
 - **Privacy:**
   - Everything you copy is synced and kept in history, including passwords and 2FA codes. Copies that the source
     app marks as secret (`org.nspasteboard.ConcealedType` on the Mac, `EXTRA_IS_SENSITIVE` on Android) carry a
-    `sensitive` flag, and the receiving side sets the same mark on its clipboard. Nothing is filtered, but Recent
-    shows such copies as "Password or code" until you reveal them (can be turned off in Settings).
+    `sensitive` flag, and the receiving side sets the same mark on its clipboard. Recent shows such copies as
+    "Password or code" until you reveal them (can be turned off in Settings).
+  - The one thing left out is what a program puts on the Mac's clipboard for a moment, such as a text expander does to
+    paste (`org.nspasteboard.TransientType`), unless it's marked as a secret, too.
   - On the Mac the history folder is readable only by you. Settings → General → Keep in Recent turns history off.
   - The Mac reads the pasteboard only when a phone can receive the copy, or to keep it in Recent for quick paste. The
     latter needs the shortcut to be on, Recent not to be off, a paired device and clipboard access set to Always Allow.
@@ -189,7 +196,7 @@ UI snapshots (Debug builds only): `build/DerivedData/Build/Products/Debug/Syncli
 -SynclikoSnapshot /tmp/shots` renders the menu, settings and pairing window in light and dark on made-up data. It also
 moves the pointer, clicks a clip, presses ⌘1 and ⌘2, searches and undoes (on a pasteboard of its own), prints `ok` or
 `FAIL` for each, and
-quits. Add `-AppleLanguages '(en)'` for English.
+quits. Add `-AppleLanguages '(en)'` for English, and `-SynclikoSnapshotOnly panel` for quick paste alone.
 
 On first use:
 - **Privacy & Security → Paste from Other Apps → Syncliko → Always Allow.** Otherwise macOS 15.4+ asks on every
@@ -202,6 +209,22 @@ On first use:
 `NSPanel`, the shortcut a Carbon hot key, so neither needs a permission. Pasting does: Syncliko posts ⌘V to the app in
 front if it's allowed to under Privacy & Security → Accessibility ("Device Control and Data Access" on macOS 27.0 to
 27.2, "System & App Protection Override" since 27.3, where it's given per app), and otherwise only copies the clip. The default shortcut is off while VoiceOver runs, because ⌃⌥ are its keys.
+
+With ⌃⌥ kept down, every further V goes to the next clip, and letting go of both picks it. In the panel:
+
+| Keys | What |
+|---|---|
+| ↑ ↓, ↩ | Select, paste |
+| ⌘1–⌘9 | Paste one of the first nine |
+| ⌥↩ | Copy without pasting |
+| ⌘P, ⌘⌫ | Pin, delete (⌘Z brings back all that were just deleted) |
+| ⌘Y | Preview on or off |
+
+Search looks through the first few hundred characters at once and through the rest of long texts in the background. Clips
+hidden as "Password or code" are never searched.
+
+If the clip is only copied although Syncliko is allowed there, remove it from that list with −, add it again with + and
+restart Syncliko: macOS sometimes keeps a permission that no longer works.
 
 ### Files
 
@@ -298,17 +321,23 @@ One-time setup on the release Mac:
 - `pipx install dmgbuild` and a signed-in `gh`.
 
 Then bump `versionCode`/`versionName` in `android/app/build.gradle.kts`, `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`
-in `mac/project.yml`, add a `## x.y.z` section to `CHANGELOG.md`, update the version on the site, commit, and run:
+in `mac/project.yml`, the version in `linux/Cargo.toml` and `windows/Directory.Build.props`, add a `## x.y.z` section to
+`CHANGELOG.md`, update the version on the site, and commit. Linux and Windows are built by GitHub Actions, so push the commit to
+a branch and wait until both workflows are green. Then run:
 
 ```bash
-scripts/release.sh            # tests, builds, signs, notarizes → dist/release/ (Syncliko.apk, Syncliko.dmg, SHA256SUMS, notes.md)
+scripts/release.sh            # tests, builds, signs, notarizes → dist/release/ (all files, SHA256SUMS, notes.md)
 scripts/release.sh --publish  # the same, then tags vX.Y.Z, pushes to main, creates the GitHub release and deploys the site
 ```
 
 The script refuses to publish if the versions disagree, the changelog has no section for the version, the tree isn't
 clean, or the APK isn't signed with the release key.
 
-**Updates.** The Mac app reads `releases/latest` from the GitHub API once a day and offers the new disk image.
+**Betas** of the Linux and Windows clients have a version like `0.7.0-beta.1` in the two files above and are made by `scripts/beta.sh`,
+with `--publish` too. They are pre-releases: phones and Macs don't hear of them, and the links to the latest release stay.
+
+**Updates.** On Linux and Windows the agent asks GitHub for the list of releases once a day and takes the newest that has files for it.
+A beta also hears of betas. The Mac app reads `releases/latest` from the GitHub API once a day and offers the new disk image.
 Obtainium tracks the same releases for Android: one APK per release, a higher `versionCode` each time, the same
 signing key, and the tag `v<versionName>`.
 

@@ -6,6 +6,14 @@ below.
 
 ## 0.7.0 — unreleased
 
+**Mac**
+
+- Quick paste works like ⌘Tab: keep ⌃⌥ down and press V again to go down the list, and let go to paste.
+- The quick paste panel shows a clip in full next to the list, the text with its lines or the picture. ⌘Y or the button in the
+  search field turns the preview on and off.
+- In the panel, ⌘P pins the selected clip, ⌘⌫ deletes it (⌘Z brings it back), and ⌥↩ copies it without pasting.
+- Search finds words anywhere in a long text, not only near its beginning, and shows what is around them.
+
 **Android**
 
 - Search finds words anywhere in a long text, not only near its beginning, and shows what is around them. It ignores accents and finds
@@ -40,16 +48,6 @@ The first beta for Linux and Windows. It works with phones and Macs that have 0.
 
 **Not tried enough yet:** real PCs, above all sleep, Wi-Fi and notifications. Please [tell](https://github.com/kdanet/syncliko/issues) what
 goes wrong.
-
-## 0.7.0 — unreleased
-
-**Mac**
-
-- Quick paste works like ⌘Tab: keep ⌃⌥ down and press V again to go down the list, and let go to paste.
-- The quick paste panel shows a clip in full next to the list, the text with its lines or the picture. ⌘Y or the button in the
-  search field turns the preview on and off.
-- In the panel, ⌘P pins the selected clip, ⌘⌫ deletes it (⌘Z brings it back), and ⌥↩ copies it without pasting.
-- Search finds words anywhere in a long text, not only near its beginning, and shows what is around them.
 
 ## 0.6.1 — unreleased
 

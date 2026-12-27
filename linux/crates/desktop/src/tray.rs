@@ -4,10 +4,10 @@ use ksni::{TrayMethods, menu::{CheckmarkItem, StandardItem}};
 use tokio::sync::mpsc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pressed { Open, Pause(bool) }
+pub enum Pressed { Open, Recent, Pause(bool) }
 
 #[derive(Clone, Default)]
-pub struct Words { pub open: String, pub pause: String, pub nobody: String, pub connected: String }
+pub struct Words { pub open: String, pub recent: String, pub pause: String, pub nobody: String, pub connected: String }
 
 struct Tray { words: Words, paused: bool, connected: usize, pressed: mpsc::UnboundedSender<Pressed> }
 
@@ -21,6 +21,7 @@ impl ksni::Tray for Tray {
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         vec![
             StandardItem { label: self.words.open.clone(), activate: Box::new(|t: &mut Self| { let _ = t.pressed.send(Pressed::Open); }), ..Default::default() }.into(),
+            StandardItem { label: self.words.recent.clone(), activate: Box::new(|t: &mut Self| { let _ = t.pressed.send(Pressed::Recent); }), ..Default::default() }.into(),
             CheckmarkItem { label: self.words.pause.clone(), checked: self.paused, activate: Box::new(|t: &mut Self| { t.paused = !t.paused; let _ = t.pressed.send(Pressed::Pause(t.paused)); }), ..Default::default() }.into(),
         ]
     }

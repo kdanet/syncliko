@@ -28,7 +28,8 @@ pub struct Known { pub name: String, pub os: String, pub endpoints: Vec<Endpoint
 
 pub struct Store { folder: PathBuf, pub name: Option<String>, pub port: Option<u16>, pub highest: u64, pub paused: bool, pub networks: Vec<Network>, pub known: BTreeMap<Key, Known> }
 
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Replaces a file only its owner can read, as a whole.
+pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("new");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);

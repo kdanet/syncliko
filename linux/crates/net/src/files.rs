@@ -18,16 +18,18 @@ const CHUNK: usize = 262_144;
 pub enum FileState { Waiting, /** From a limited device: needs an OK. */ Asking, Moving, Done(Option<PathBuf>), Failed(String) }
 
 #[derive(Clone, Debug)]
-pub struct Transfer { pub id: String, pub peer: Key, pub name: String, pub size: Option<u64>, pub bytes: u64, pub sending: bool, pub state: FileState }
+pub struct Transfer { pub id: String, pub peer: Key, pub name: String, pub size: Option<u64>, pub bytes: u64, pub sending: bool, pub state: FileState, /** What is sent. */ pub source: Option<PathBuf> }
 
 type Report = mpsc::UnboundedSender<Transfer>;
 
 struct Sending { transfer: Transfer, path: PathBuf, mime: String, task: Option<mpsc::UnboundedSender<Message>> }
 
 /// The files to and from one device. They outlive its connections.
-pub struct Files { peer: Key, folder: PathBuf, report: Report, queue: Vec<Sending>, incoming: HashMap<String, mpsc::UnboundedSender<ToReceiver>>, held: HashMap<String, FileOffer>, finished: Vec<String>, /** Given up here while the sender was away: it will offer them again. */ refused: Vec<String> }
+pub struct Files { peer: Key, folder: PathBuf, report: Report, queue: Vec<Sending>, incoming: HashMap<String, mpsc::UnboundedSender<ToReceiver>>, held: HashMap<String, FileOffer>, finished: Vec<String>, /** Given up here while the sender was away: it will offer them again. */ refused: Vec<String>, /** Allowed here while the sender was away. */ allowed: Vec<String> }
 
 enum ToReceiver { Offer(mpsc::UnboundedSender<Out>), Message(Message), Cancel }
+
+pub fn new_id() -> String { b64(random::<16>()) }
 
 /// A name from another device as a file name here: no path, nothing a system would act on.
 pub fn safe_name(name: &str) -> String {
@@ -45,12 +47,11 @@ pub fn safe_name(name: &str) -> String {
 }
 
 impl Files {
-    pub fn new(peer: Key, folder: PathBuf, report: Report) -> Files { Files { peer, folder, report, queue: vec![], incoming: HashMap::new(), held: HashMap::new(), finished: vec![], refused: vec![] } }
+    pub fn new(peer: Key, folder: PathBuf, report: Report) -> Files { Files { peer, folder, report, queue: vec![], incoming: HashMap::new(), held: HashMap::new(), finished: vec![], refused: vec![], allowed: vec![] } }
 
-    pub fn send(&mut self, path: PathBuf, wire: Option<&Wire>) -> String {
-        let id = b64(random::<16>());
+    pub fn send(&mut self, path: PathBuf, id: String, wire: Option<&Wire>) -> String {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
-        let transfer = Transfer { id: id.clone(), peer: self.peer, name, size: std::fs::metadata(&path).ok().map(|m| m.len()), bytes: 0, sending: true, state: FileState::Waiting };
+        let transfer = Transfer { id: id.clone(), peer: self.peer, name, size: std::fs::metadata(&path).ok().map(|m| m.len()), bytes: 0, sending: true, state: FileState::Waiting, source: Some(path.clone()) };
         let _ = self.report.send(transfer.clone());
         self.queue.push(Sending { transfer, path, mime: "application/octet-stream".into(), task: None });
         if let Some(w) = wire { self.next(w) }
@@ -77,8 +78,17 @@ impl Files {
             if let Some(w) = wire { w.send(if matches!(t.state, FileState::Done(_)) { Message::FileDone(Id { id: t.id.clone() }) } else { cancel(&t.id, "failed") }) } }
     }
 
+    /// The device isn't one of ours any more.
+    pub fn close(&mut self) {
+        for s in self.queue.drain(..) { let _ = self.report.send(Transfer { state: FileState::Failed("cancelled".into()), ..s.transfer }); }
+        for (id, o) in self.held.drain() { let _ = self.report.send(Transfer { id, peer: self.peer, name: safe_name(&o.name), size: o.size, bytes: 0, sending: false, state: FileState::Failed("cancelled".into()), source: None }); }
+        for (_, r) in self.incoming.drain() { let _ = r.send(ToReceiver::Cancel); }
+    }
+
     pub fn cancel(&mut self, id: &str, wire: Option<&Wire>) {
-        let mut stopped = self.held.remove(id).is_some();
+        let asked = self.held.remove(id);
+        if let Some(o) = &asked { let _ = self.report.send(Transfer { id: id.into(), peer: self.peer, name: safe_name(&o.name), size: o.size, bytes: 0, sending: false, state: FileState::Failed("cancelled".into()), source: None }); }
+        let mut stopped = asked.is_some();
         if stopped || self.incoming.contains_key(id) { self.refused.push(id.to_owned()); if self.refused.len() > 64 { self.refused.remove(0); } }
         if let Some(i) = self.queue.iter().position(|s| s.transfer.id == id) {
             let mut t = self.queue.remove(i).transfer;
@@ -97,9 +107,11 @@ impl Files {
                 if self.finished.contains(&o.id) { return wire.send(Message::FileDone(Id { id: o.id })) }
                 if self.refused.contains(&o.id) { return wire.send(cancel(&o.id, "cancelled")) }
                 if o.id.len() > 64 || self.incoming.len() >= 4 && !self.incoming.contains_key(&o.id) { return wire.send(cancel(&o.id, "failed")) }
-                if trusted || self.incoming.contains_key(&o.id) { self.accept(o, wire) } else {
-                    let _ = self.report.send(Transfer { id: o.id.clone(), peer: self.peer, name: safe_name(&o.name), size: o.size, bytes: 0, sending: false, state: FileState::Asking });
-                    self.held.insert(o.id.clone(), o);
+                if trusted || self.incoming.contains_key(&o.id) || self.allowed.contains(&o.id) { self.accept(o, wire) } else {
+                    if self.held.len() >= 16 && !self.held.contains_key(&o.id) { return wire.send(cancel(&o.id, "failed")) }
+                    // Offered again on every connection; the user is asked once.
+                    if self.held.insert(o.id.clone(), o.clone()).is_some() { return }
+                    let _ = self.report.send(Transfer { id: o.id.clone(), peer: self.peer, name: safe_name(&o.name), size: o.size, bytes: 0, sending: false, state: FileState::Asking, source: None });
                 }
             }
             Message::FileAccept(At { ref id, .. }) | Message::FileProgress(At { ref id, .. }) | Message::FileDone(Id { ref id }) => {
@@ -108,25 +120,32 @@ impl Files {
             Message::FileCancel(ref c) => {
                 if let Some(t) = self.queue.iter().find(|s| s.transfer.id == c.id).and_then(|s| s.task.as_ref()) { let _ = t.send(m); }
                 else if let Some(r) = self.incoming.get(&c.id) { let _ = r.send(ToReceiver::Message(m)); }
-                else { self.held.remove(&c.id); }
+                else if let Some(o) = self.held.remove(&c.id) { let _ = self.report.send(Transfer { id: o.id, peer: self.peer, name: safe_name(&o.name), size: o.size, bytes: 0, sending: false, state: FileState::Failed("cancelled".into()), source: None }); }
             }
             Message::FileChunk(At { ref id, .. }, _) | Message::FileEnd(FileEnd { ref id, .. }) => { if let Some(r) = self.incoming.get(id) { let _ = r.send(ToReceiver::Message(m)); } }
             _ => {}
         }
     }
 
-    pub fn allow(&mut self, id: &str, wire: Option<&Wire>) { if let (Some(o), Some(w)) = (self.held.remove(id), wire) { self.accept(o, w) } }
+    pub fn allow(&mut self, id: &str, wire: Option<&Wire>) {
+        let Some(o) = self.held.remove(id) else { return };
+        // While it is away the yes is remembered.
+        match wire { Some(w) => self.accept(o, w), None => { self.allowed.push(o.id); if self.allowed.len() > 64 { self.allowed.remove(0); } } }
+    }
 
     fn accept(&mut self, o: FileOffer, wire: &Wire) {
         let r = self.incoming.entry(o.id.clone()).or_insert_with(|| {
             let (tx, rx) = mpsc::unbounded_channel();
-            let t = Transfer { id: o.id.clone(), peer: self.peer, name: safe_name(&o.name), size: o.size, bytes: 0, sending: false, state: FileState::Moving };
+            let t = Transfer { id: o.id.clone(), peer: self.peer, name: safe_name(&o.name), size: o.size, bytes: 0, sending: false, state: FileState::Moving, source: None };
             tokio::spawn(receive_file(t, self.folder.clone(), rx, self.report.clone()));
             tx
         });
         let _ = r.send(ToReceiver::Offer(wire.control.clone()));
     }
 }
+
+/// Why the other side gave up. Only what we know: the word reaches notifications and terminals.
+fn why(reason: &str) -> io::Error { io::Error::other(if matches!(reason, "cancelled" | "noSpace" | "interrupted" | "changed" | "unreadable") { reason } else { "failed" }) }
 
 fn cancel(id: &str, reason: &str) -> Message { Message::FileCancel(FileCancel { id: id.into(), reason: reason.into() }) }
 
@@ -136,7 +155,7 @@ async fn send_file(mut t: Transfer, path: PathBuf, mut from_peer: mpsc::Unbounde
             match from_peer.recv().await {
                 Some(Message::FileAccept(a)) => break a.offset,
                 Some(Message::FileDone(_)) => return Ok(true),
-                Some(Message::FileCancel(c)) => return Err(io::Error::other(c.reason)),
+                Some(Message::FileCancel(c)) => return Err(why(&c.reason)),
                 Some(_) => {}
                 None => return Ok(false),
             }
@@ -162,7 +181,7 @@ async fn send_file(mut t: Transfer, path: PathBuf, mut from_peer: mpsc::Unbounde
             match from_peer.recv().await {
                 Some(Message::FileProgress(p)) => { confirmed = p.offset.clamp(confirmed, offset); t.bytes = confirmed; let _ = report.send(t.clone()); }
                 Some(Message::FileDone(_)) => return Ok(true),
-                Some(Message::FileCancel(c)) => return Err(io::Error::other(c.reason)),
+                Some(Message::FileCancel(c)) => return Err(why(&c.reason)),
                 Some(_) => {}
                 None => return Ok(false), // disconnected: offered again on the next connection
             }
@@ -214,7 +233,7 @@ async fn receive_file(mut t: Transfer, folder: PathBuf, mut rx: mpsc::UnboundedR
                     if e.size != t.bytes || e.sha256 != hex(hash.finish().as_ref()) { return Err(io::Error::other("the file arrived damaged")) }
                     return place(&temporary, &folder, &t.name).await;
                 }
-                Some(ToReceiver::Message(Message::FileCancel(c))) => return Err(io::Error::other(c.reason)),
+                Some(ToReceiver::Message(Message::FileCancel(c))) => return Err(why(&c.reason)),
                 Some(ToReceiver::Message(_)) => {}
                 Some(ToReceiver::Cancel) | None => return Err(io::Error::other("cancelled")),
             }

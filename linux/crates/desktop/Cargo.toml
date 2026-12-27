@@ -12,7 +12,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 wl-clipboard-rs = "0.9.5"
-x11rb = { version = "0.14", features = ["xfixes"] }
+x11rb = { version = "0.14", features = ["xfixes", "xtest"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 libc = "0.2"
 futures-util = { version = "0.3", default-features = false }

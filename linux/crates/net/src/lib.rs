@@ -10,6 +10,6 @@ pub mod store;
 pub mod sys;
 pub mod tls;
 
-pub use files::{FileState, Transfer};
+pub use files::{FileState, Transfer, new_id};
 pub use node::{Clip, Config, Device, Event, Link, Mode, Node, Status};
 pub use pair::{Joining, PairError};

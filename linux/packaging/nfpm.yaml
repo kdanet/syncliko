@@ -18,6 +18,7 @@ contents:
   - { src: icons/io.github.kdanet.Syncliko.svg, dst: /usr/share/icons/hicolor/scalable/apps/io.github.kdanet.Syncliko.svg }
   - { src: icons/io.github.kdanet.Syncliko-symbolic.svg, dst: /usr/share/icons/hicolor/symbolic/apps/io.github.kdanet.Syncliko-symbolic.svg }
   - { src: icons/io.github.kdanet.Syncliko-paused-symbolic.svg, dst: /usr/share/icons/hicolor/symbolic/apps/io.github.kdanet.Syncliko-paused-symbolic.svg }
+  - { src: io.github.kdanet.Syncliko.policy, dst: /usr/share/polkit-1/actions/io.github.kdanet.Syncliko.policy }
   - { src: files/nautilus.py, dst: /usr/share/nautilus-python/extensions/syncliko.py }
   - { src: files/dolphin.desktop, dst: /usr/share/kio/servicemenus/syncliko.desktop, file_info: { mode: 0755 } }
   - { src: files/syncliko.nemo_action, dst: /usr/share/nemo/actions/syncliko.nemo_action }
@@ -26,6 +27,7 @@ contents:
   - { src: ../../LICENSE, dst: /usr/share/licenses/syncliko/LICENSE }
 scripts:
   postinstall: postinstall.sh
+  preremove: preremove.sh
 overrides:
   deb: { depends: [libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5)] }
   rpm: { depends: [gtk4 >= 4.14, libadwaita >= 1.5] }

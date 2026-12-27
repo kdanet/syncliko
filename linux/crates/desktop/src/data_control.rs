@@ -2,6 +2,7 @@
 
 use crate::board::{Backend, Copied, OWN, Put, SETTLE, choose, made};
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::time::Duration;
 use syncliko_protocol::MAX_CLIP;
 use tokio::sync::mpsc;
@@ -38,6 +39,18 @@ pub fn open(copies: mpsc::UnboundedSender<Copied>) -> Option<DataControl> {
 
 impl Backend for DataControl { fn put(&self, p: Put) { let _ = self.0.send(p); } }
 
+/// All of it, unless the program that copied it stops answering: nobody else's copies would get through then.
+fn read(mut pipe: impl Read + AsRawFd) -> Option<Vec<u8>> {
+    let (mut data, mut buffer) = (vec![], vec![0; 1 << 16]);
+    loop {
+        let mut fd = libc::pollfd { fd: pipe.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one valid entry for the time of the call.
+        if unsafe { libc::poll(&mut fd, 1, 5_000) } <= 0 { return None }
+        match pipe.read(&mut buffer) { Ok(0) => return Some(data), Ok(n) => data.extend_from_slice(&buffer[..n]), Err(_) => return None }
+        if data.len() as u64 > MAX_CLIP { return None }
+    }
+}
+
 fn watch(mut w: Watcher, copies: &mpsc::UnboundedSender<Copied>) {
     let mut first = true;
     loop {
@@ -49,8 +62,7 @@ fn watch(mut w: Watcher, copies: &mpsc::UnboundedSender<Copied>) {
                 let secret = mime_types.iter().any(|t| t == crate::board::SECRET);
                 std::thread::sleep(SETTLE / 3);
                 let Ok(pipe) = offer.receive(mime) else { continue };
-                let mut data = vec![];
-                if pipe.take(MAX_CLIP + 1).read_to_end(&mut data).is_err() { continue }
+                let Some(data) = read(pipe) else { continue };
                 if let Some(c) = made(kind, mime, data, secret) { if copies.send(c).is_err() { return } }
             }
             Ok(Some(_)) => first = false,

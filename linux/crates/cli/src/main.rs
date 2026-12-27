@@ -4,6 +4,8 @@
 mod agent;
 mod api;
 mod daemon;
+mod recent;
+mod transfers;
 mod updates;
 
 use api::{Answer, DeviceInfo, Request, decode, encode};
@@ -68,7 +70,7 @@ enum Command {
     },
     /// Give the clipboard to a server that asks for it
     Allow { device: String, /** Say no */ #[arg(long)] no: bool },
-    /// Send files to a device
+    /// Send files or folders to a device
     Send { #[arg(required = true)] file: Vec<PathBuf>, #[arg(long)] to: String },
     /// Print everything that happens
     Watch,
@@ -110,8 +112,11 @@ fn is_headless() -> bool { cfg!(target_os = "linux") && std::env::var_os("WAYLAN
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli).await { Ok(()) => ExitCode::SUCCESS, Err(Failure(code, m)) => { if !m.is_empty() { eprintln!("syncliko: {m}") } ExitCode::from(code) } }
+    match run(cli).await { Ok(()) => ExitCode::SUCCESS, Err(Failure(code, m)) => { if !m.is_empty() { eprintln!("syncliko: {}", harmless(&m)) } ExitCode::from(code) } }
 }
+
+/// Names and reasons come from other devices, and must not control the terminal.
+fn harmless(text: &str) -> String { text.chars().map(|c| if c.is_control() && !matches!(c, '\n' | '\t') { '\u{fffd}' } else { c }).collect() }
 
 struct Client { read: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>, write: tokio::net::unix::OwnedWriteHalf, /** Runs only for this command. */ own: Option<(syncliko_net::Node, PathBuf)> }
 
@@ -120,9 +125,19 @@ impl Client {
         let (stream, own) = match UnixStream::connect(&paths.socket).await {
             Ok(s) => (s, None),
             Err(_) if start => {
-                let (node, listener) = daemon::start(paths, Options { headless: is_headless(), port: None, name: None, discover: true }).await?;
-                tokio::spawn(daemon::serve(node.clone(), listener));
-                (UnixStream::connect(&paths.socket).await?, Some((node, paths.socket.clone())))
+                match daemon::start(paths, Options { headless: is_headless(), port: None, name: None, discover: true }).await {
+                    Ok((node, listener)) => {
+                        tokio::spawn({ let (node, state) = (node.clone(), paths.state.clone()); async move { daemon::serve(node, listener, &state, false).await } });
+                        (UnixStream::connect(&paths.socket).await?, Some((node, paths.socket.clone())))
+                    }
+                    // It starts this very moment, or another command runs one for itself.
+                    Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+                        let mut found = None;
+                        for _ in 0..30 { tokio::time::sleep(Duration::from_millis(100)).await; if let Ok(s) = UnixStream::connect(&paths.socket).await { found = Some(s); break } }
+                        (found.ok_or(e)?, None)
+                    }
+                    Err(e) => return Err(e.into()),
+                }
             }
             Err(_) => return fail(4, "the service isn't running; start it with `syncliko run` or `syncliko service install`"),
         };
@@ -135,7 +150,7 @@ impl Client {
 
     async fn ask(&mut self, r: Request) -> Result<Answer> {
         self.say(&r).await?;
-        match self.next().await? { Answer::Error { message, code } => fail(match code.as_str() { "nobody" | "noAnswer" => 5, "declined" => 6, "noDevice" => 3, _ => 1 }, message), a => Ok(a) }
+        match self.next().await? { Answer::Error { message, code } => fail(match code.as_str() { "nobody" | "noAnswer" => 5, "declined" => 6, "noDevice" => 3, "agent" => 8, _ => 1 }, message), a => Ok(a) }
     }
 
     async fn devices(&mut self) -> Result<(Vec<DeviceInfo>, Vec<DeviceInfo>)> { match self.ask(Request::Status).await? { Answer::Status { devices, orphans, .. } => Ok((devices, orphans)), _ => fail(1, "unexpected answer") } }
@@ -185,6 +200,7 @@ fn qr(url: &str) -> String {
 }
 
 async fn pairing(c: &mut Client, first: Request) -> Result<()> {
+    if !is_headless() { c.ask(Request::HasDesktop).await?; }
     c.say(&first).await?;
     loop {
         match c.next().await? {
@@ -231,7 +247,7 @@ async fn run(cli: Cli) -> Result<()> {
             let node = node.clone();
             async move { let _ = syncliko_desktop::sleep::watch(|asleep| { let node = node.clone(); async move { if asleep { node.sleep().await } else { node.wake() } } }).await; }
         });
-        tokio::select! { _ = daemon::serve(node.clone(), listener) => {}, _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+        tokio::select! { _ = daemon::serve(node.clone(), listener, &paths.state, headless) => {}, _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
         node.quit().await;
         daemon::remove_socket(&paths.socket);
         return Ok(());
@@ -292,21 +308,33 @@ async fn command(cli: Cli, c: &mut Client) -> Result<()> {
             eprintln!("Removed. It keeps what it has received; change passwords you copied if it was stolen.");
         }
         Command::Adopt { device } => { c.ask(Request::Adopt { keys: device }).await?; }
-        Command::Leave { yes: sure } => { if !sure && !yes("Leave the network? This device has to be paired again to come back.").await { return fail(6, "") } c.ask(Request::Leave).await?; tokio::time::sleep(Duration::from_millis(500)).await }
+        Command::Leave { yes: sure } => { if !sure && !yes("Leave the network? This device has to be paired again to come back.").await { return fail(6, "") } c.connected().await?; c.ask(Request::Leave).await?; tokio::time::sleep(Duration::from_millis(500)).await }
         Command::StartOver { yes: sure } => { if !sure && !yes("Forget the network? All other devices have to be paired again.").await { return fail(6, "") } c.ask(Request::StartOver).await?; }
         Command::Copy { secret, to, r#type } => {
             let mut data = vec![];
             io::stdin().lock().take(syncliko_protocol::MAX_CLIP + 1).read_to_end(&mut data)?;
             if data.is_empty() { return fail(2, "nothing to copy") }
             c.connected().await?;
+            let mut watch = Client::open(&Paths::new(), false).await?;
+            watch.ask(Request::Watch { desktop: false }).await?;
+            let only = !to.is_empty();
             let mime = r#type.or_else(|| if data.starts_with(b"\x89PNG") { Some("image/png".into()) } else if data.starts_with(b"\xff\xd8\xff") { Some("image/jpeg".into()) } else { None });
-            let a = c.ask(Request::Copy { data: encode(&data), mime, secret, to }).await?;
+            let a = c.ask(Request::Copy { data: encode(&data), mime, secret, to, here: false }).await?;
             if cli.json { json(&a) }
-            if let Answer::Sent { devices } = a {
-                if devices == 0 && c.own.is_some() { return fail(5, "none of your devices is connected") }
+            if let Answer::Sent { devices, id } = a {
+                if devices == 0 {
+                    if matches!(c.ask(Request::Status).await?, Answer::Status { paused: true, .. }) { return fail(5, "syncing is paused here; go on with `syncliko resume`") }
+                    // What is meant for one device isn't kept for it.
+                    if only { return fail(5, "it isn't connected") }
+                    if c.own.is_some() { return fail(5, "none of your devices is connected") }
+                }
+                // With this command its service ends, too, so the others have to have it by then. A big one takes as long as it takes, up to a point.
+                if c.own.is_some() {
+                    let all = async { let mut left = devices; while left > 0 { if matches!(watch.next().await?, Answer::Delivered { id: i, .. } if i == id) { left -= 1 } } Ok::<_, Failure>(()) };
+                    if tokio::time::timeout(Duration::from_secs(10 + data.len() as u64 / 200_000), all).await.is_err() { return fail(5, "not all of them have confirmed it") }
+                }
                 if !cli.json && io::stderr().is_terminal() { eprintln!("{}", if devices == 0 { "Nobody is connected. It's delivered to whoever comes within 2 minutes.".into() } else { format!("Sent to {devices} device{}.", if devices == 1 { "" } else { "s" }) }) }
             }
-            if c.own.is_some() { tokio::time::sleep(Duration::from_millis(300)).await }
         }
         Command::Paste { reveal, no_newline } => {
             c.connected().await?;
@@ -332,23 +360,24 @@ async fn command(cli: Cli, c: &mut Client) -> Result<()> {
             let to = daemon::find(devices.iter(), &to).map_err(|e| Failure(3, e))?.key.clone();
             let paths = Paths::new();
             let mut watch = Client::open(&paths, false).await?;
-            watch.ask(Request::Watch).await?;
+            watch.ask(Request::Watch { desktop: false }).await?;
             let mut left = vec![];
             for f in file { let path = std::path::absolute(&f)?; match c.ask(Request::Send { path, to: to.clone() }).await? { Answer::Transfer { id } => left.push(id), _ => return fail(1, "unexpected answer") } }
             while !left.is_empty() {
                 let a = watch.next().await?;
-                let Answer::File { id, name, bytes, size, state, error, .. } = &a else { continue };
+                let Answer::File { file: api::FileInfo { id, name, bytes, size, state, error, .. } } = &a else { continue };
                 if !left.contains(id) { continue }
                 if cli.json { json(&a) }
                 match state.as_str() {
                     "done" => { left.retain(|i| i != id); if !cli.json { eprintln!("\r{name}: sent      ") } }
                     "failed" => return fail(1, format!("{name}: {}", error.clone().unwrap_or_default())),
+                    "preparing" => if !cli.json { eprintln!("Packing {name}…") },
                     _ => if !cli.json && io::stderr().is_terminal() { eprint!("\r{name}: {} %  ", size.filter(|s| *s > 0).map_or(0, |s| bytes * 100 / s)) },
                 }
             }
         }
-        Command::Allow { device, no } => { c.ask(Request::Give { key: device, yes: !no }).await?; }
-        Command::Watch => { c.ask(Request::Watch).await?; loop { json(&c.next().await?) } }
+        Command::Allow { device, no } => { c.ask(Request::Give { key: device, yes: !no, minutes: 0 }).await?; }
+        Command::Watch => { c.ask(Request::Watch { desktop: false }).await?; loop { json(&c.next().await?) } }
         Command::Pause => { c.ask(Request::Pause { on: true }).await?; }
         Command::Resume => { c.ask(Request::Pause { on: false }).await?; }
         #[cfg(target_os = "linux")]
@@ -375,6 +404,7 @@ fn service(action: Service) -> Result<()> {
     let unit = config.join("systemd/user/syncliko.service");
     match action {
         Service::Install => {
+            systemctl(&["unmask", "syncliko.service"]);
             // A package brings a unit of its own.
             if !std::path::Path::new("/usr/lib/systemd/user/syncliko.service").exists() {
                 std::fs::create_dir_all(unit.parent().unwrap())?;
@@ -383,7 +413,13 @@ fn service(action: Service) -> Result<()> {
             if !systemctl(&["daemon-reload"]) || !systemctl(&["enable", "--now", "syncliko.service"]) { return fail(1, "systemd refused; run `syncliko run` yourself") }
             eprintln!("Syncliko runs now and after every login.\nOn a server, so that it runs without one: loginctl enable-linger");
         }
-        Service::Remove => { systemctl(&["disable", "--now", "syncliko.service"]); let _ = std::fs::remove_file(unit); systemctl(&["daemon-reload"]); }
+        Service::Remove => {
+            systemctl(&["disable", "--now", "syncliko.service"]);
+            let _ = std::fs::remove_file(unit);
+            // The one of the package is switched on for all users; only a mask keeps it from coming back.
+            if std::path::Path::new("/usr/lib/systemd/user/syncliko.service").exists() { systemctl(&["mask", "syncliko.service"]); }
+            systemctl(&["daemon-reload"]);
+        }
     }
     Ok(())
 }

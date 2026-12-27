@@ -1,6 +1,6 @@
 //! "Add a device": show a code, paste an invite, or pick a computer nearby. Then compare the digits.
 
-use crate::service;
+use crate::{known, service, verify};
 use crate::text;
 use crate::words::{devices, t};
 use adw::prelude::*;
@@ -108,13 +108,17 @@ fn follow(nav: &adw::NavigationView, dialog: &adw::Dialog, request: Value) {
     page.connect_hidden(move |_| { close.close(); });
     dialog.connect_closed(glib::clone!(#[strong] to, move |_| { to.close(); }));
     glib::spawn_future_local(glib::clone!(#[weak] dialog, async move {
-        while let Ok(a) = from.recv().await {
+        let mut over = false;
+        loop {
+            // The service has gone in the middle of it.
+            let a = match from.recv().await { Ok(a) => a, Err(_) if over || to.is_closed() => return, Err(_) => json!({"is": "error", "message": "stopped"}) };
+            over |= matches!(text(&a, "is"), "done" | "error");
             let next = match text(&a, "is") {
                 "invite" if text(&a, "url").is_empty() => message("computer-symbolic", t("Waiting", "Ждём"), t("Pick this computer on the other one within 2 minutes.", "Выберите этот компьютер на другом в течение 2 минут."), None),
                 "invite" => invite(text(&a, "url")),
                 "compare" => compare(&a, &to, &bin),
                 "done" => { let b = gtk::Button::builder().label(t("Done", "Готово")).halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build(); b.connect_clicked(glib::clone!(#[weak] dialog, move |_| { dialog.close(); })); message("emblem-ok-symbolic", &format!("{} {}", t("Paired with", "Сопряжено:"), text(&a, "name")), t("Copy something on either device and paste it on the other.", "Скопируйте что-нибудь на одном и вставьте на другом."), Some(b.upcast_ref())) }
-                "error" => message("dialog-warning-symbolic", t("It didn’t work", "Не получилось"), text(&a, "message"), None),
+                "error" => message("dialog-warning-symbolic", t("It didn’t work", "Не получилось"), &known::say(text(&a, "message"), crate::words::russian()), None),
                 _ => continue,
             };
             bin.set_child(Some(&next));
@@ -139,9 +143,13 @@ fn compare(a: &Value, to: &async_channel::Sender<Value>, bin: &adw::Bin) -> adw:
         let _ = to.try_send(json!({"do": "answer", "yes": false}));
         let _ = bin.activate_action("navigation.pop", None);
     }));
-    yes.connect_clicked(glib::clone!(#[strong] to, #[weak] bin, #[strong] name, move |_| {
-        let _ = to.try_send(json!({"do": "answer", "yes": true}));
-        bin.set_child(Some(&message("network-transmit-receive-symbolic", &format!("{} {name}", t("Now confirm on", "Теперь подтвердите на")), "", None)));
+    yes.connect_clicked(glib::clone!(#[strong] to, #[weak] bin, #[strong] name, move |b| {
+        b.set_sensitive(false);
+        glib::spawn_future_local(glib::clone!(#[strong] to, #[weak] bin, #[weak] b, #[strong] name, async move {
+            if !verify::owner().await { return b.set_sensitive(true) }
+            let _ = to.try_send(json!({"do": "answer", "yes": true}));
+            bin.set_child(Some(&message("network-transmit-receive-symbolic", &format!("{} {name}", t("Now confirm on", "Теперь подтвердите на")), "", None)));
+        }));
     }));
     message("dialog-password-symbolic", &format!("{} {name}?", t("The same code on", "Тот же код на")), &body, Some(all.upcast_ref()))
 }
@@ -159,7 +167,8 @@ fn invite(url: &str) -> adw::StatusPage {
         // A secret for five minutes: clipboard lists shouldn't keep it, nor other devices get it.
         let text = gdk::ContentProvider::for_bytes("text/plain;charset=utf-8", &glib::Bytes::from(url.as_bytes()));
         let own = gdk::ContentProvider::for_bytes("application/x-syncliko", &glib::Bytes::from_static(b"1"));
-        let _ = b.clipboard().set_content(Some(&gdk::ContentProvider::new_union(&[text, own])));
+        let secret = gdk::ContentProvider::for_bytes("x-kde-passwordManagerHint", &glib::Bytes::from_static(b"secret"));
+        let _ = b.clipboard().set_content(Some(&gdk::ContentProvider::new_union(&[text, own, secret])));
         b.set_label(t("Copied", "Скопировано"));
     });
     all.append(&copy);

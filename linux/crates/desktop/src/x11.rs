@@ -78,20 +78,23 @@ impl Session {
     }
 
     fn run(&mut self, copies: &mpsc::UnboundedSender<Copied>, puts: &std::sync::mpsc::Receiver<Put>, ring: &UnixStream) -> Result<()> {
-        let mut read_at: Option<Instant> = None;
+        let (mut read_at, mut put): (Option<Instant>, Option<Put>) = (None, None);
         loop {
             let mut buffer = [0; 64];
             while (&*ring).read(&mut buffer).is_ok_and(|n| n > 0) {}
-            if let Some(p) = puts.try_iter().last() { self.take_over(p)?; read_at = None }
+            if let Some(p) = puts.try_iter().last() { put = Some(p) }
+            // What was copied here a moment ago is newer. It is read first, and only if it turns out to be nothing new, ours goes there.
+            if read_at.is_none() { if let Some(p) = put.take() { self.take_over(p)? } }
             let wait = read_at.map_or(Duration::from_secs(10), |t| t.saturating_duration_since(Instant::now()));
             if read_at.is_some() && wait.is_zero() {
                 read_at = None;
-                if let Some(c) = self.read()? { if copies.send(c).is_err() { return Ok(()) } }
+                if let Some(c) = self.read()? { put = None; if copies.send(c).is_err() { return Ok(()) } }
                 continue;
             }
             let e = if self.later.is_empty() { self.next(wait, Some(ring))? } else { Some(self.later.remove(0)) };
             match e {
-                Some(Event::XfixesSelectionNotify(n)) => if n.owner != self.window { self.own.clear(); read_at = (n.owner != NONE).then(|| Instant::now() + SETTLE) },
+                // It may tell of somebody from before we took over.
+                Some(Event::XfixesSelectionNotify(n)) => if n.owner != self.window && (n.owner == NONE || self.c.get_selection_owner(self.a.CLIPBOARD)?.reply()?.owner != self.window) { self.own.clear(); read_at = (n.owner != NONE).then(|| Instant::now() + SETTLE) },
                 Some(e) => self.serve(e)?,
                 None => {}
             }

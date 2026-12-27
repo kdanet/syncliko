@@ -71,6 +71,16 @@ function Press($name) {
     if ($it) { $it.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 }
 }
 
+# To the end of the page: only what is on the screen can be pressed.
+function Scroll-Down {
+    $by = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty, $true)
+    foreach ($it in [System.Windows.Automation.AutomationElement]::FromHandle($script:window.MainWindowHandle).FindAll([System.Windows.Automation.TreeScope]::Descendants, $by)) {
+        $scroll = $it.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, 100) }
+    }
+    Start-Sleep 1
+}
+
 # What the window asks the agent: one line of JSON over its pipe.
 function Ask($request) {
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', "syncliko-$([Security.Principal.WindowsIdentity]::GetCurrent().User)", [IO.Pipes.PipeDirection]::InOut)
@@ -88,6 +98,7 @@ Add-Type -Namespace Try -Name Keys -MemberDefinition @'
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nuint more);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint window);
 [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool ShowWindow(nint window, int how);
 public static void Down(byte key) { keybd_event(key, 0, 0, 0); }
 public static void Up(byte key) { keybd_event(key, 0, 2, 0); }
 '@
@@ -202,15 +213,24 @@ Add-Type -AssemblyName System.Windows.Forms
 `$box = [System.Windows.Forms.TextBox]@{ Multiline = `$true; Dock = 'Fill' }
 `$box.add_TextChanged({ [IO.File]::WriteAllText('$typed', `$box.Text) })
 `$form.Controls.Add(`$box)
-`$form.add_Shown({ `$form.Activate(); `$box.Focus() })
+# Its console is hidden, and Windows hides the first window along with it. So it is shown once more.
+`$form.add_Shown({ `$form.Hide(); `$form.Show(); `$form.Activate(); `$box.Focus() })
 [void]`$form.ShowDialog()
 "@
 $editor = Start-Process pwsh '-NoProfile', '-File', "`"$Pictures\editor.ps1`"" -PassThru -WindowStyle Hidden
 $null = Wait-For { $editor.Refresh(); $editor.MainWindowHandle -ne 0 }
 Start-Sleep 2
-Tap $alt # whoever has just pressed a key may bring a window forward
-$null = [Try.Keys]::SetForegroundWindow($editor.MainWindowHandle)
+(New-Object -ComObject Shell.Application).MinimizeAll() # these machines have windows of their own, which come to the front when it suits them
 Start-Sleep 1
+function Bring-Editor {
+    $editor.Refresh()
+    Tap $alt # whoever has just pressed a key may bring a window forward
+    $null = [Try.Keys]::ShowWindow($editor.MainWindowHandle, 9)
+    $null = [Try.Keys]::SetForegroundWindow($editor.MainWindowHandle)
+    Start-Sleep 1
+    return [Try.Keys]::GetForegroundWindow() -eq $editor.MainWindowHandle
+}
+Check (Wait-For { Bring-Editor } 10) 'the editor is in front'
 $first, $second = (Recent)[0, 1]
 function Typed { if (Test-Path $typed) { [IO.File]::ReadAllText($typed) } }
 [Try.Keys]::Down($win); [Try.Keys]::Down($alt); Tap $v; [Try.Keys]::Up($alt); [Try.Keys]::Up($win)
@@ -222,6 +242,7 @@ Take-Picture '9-quick-paste-down'
 Tap $enter
 Check (Wait-For { (Typed) -like "$($second.preview)*" } 8) "Enter pastes the second one into the editor ($(Typed))"
 Take-Picture '9-quick-paste-done'
+Check (Wait-For { Bring-Editor } 10) 'the editor is in front again'
 # Now the program is there already. Like Alt+Tab: hold, press again, let go.
 $second = (Recent)[1]
 Remove-Item $typed -ErrorAction SilentlyContinue
@@ -241,6 +262,7 @@ Take-Picture '5-recent'
 $null = Open-Window
 Press 'Settings'
 Take-Picture '5-settings'
+Scroll-Down
 Press 'Check now'
 Check (Wait-For { (Find-Control 'This is the newest version.') -or (Find-Control "GitHub couldn’t be reached.") }) 'looking for updates comes to an end'
 Take-Picture '5-settings-checked'

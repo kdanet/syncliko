@@ -56,6 +56,7 @@ import androidx.compose.runtime.LongState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -84,6 +85,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.syncliko.android.R
+import com.syncliko.android.core.ClipSearch
 import com.syncliko.android.core.HistoryItem
 import com.syncliko.android.sync.Controller
 import com.syncliko.android.sync.SendResult
@@ -105,6 +107,8 @@ class HistoryListState(
     val severalDevices: Boolean,
     val now: LongState,
     val query: String?,
+    /** For clips that have the words of the search further down: what is around them. By [HistoryItem.key]. */
+    val excerpts: Map<String, String>,
     val onQuery: (String?) -> Unit,
     /** The user just opened the search. (Scrolling back to the field mustn't bring the keyboard up again.) */
     val focusSearch: Boolean,
@@ -149,13 +153,26 @@ fun rememberHistoryList(controller: Controller): HistoryListState {
     }
     LaunchedEffect(history) { now.longValue = System.currentTimeMillis() }
 
-    val needle = query?.trim().orEmpty()
-    val shown = remember(history, needle, hideSecrets) {
-        // A search never looks inside hidden clips: finding one by its text would give the text away.
-        val found = if (needle.isEmpty()) history else history.filter {
-            !(hideSecrets && it.header.sensitive) && it.preview.contains(needle, ignoreCase = true)
+    val needle = remember(query) { ClipSearch.fold(ClipSearch.oneLine(query.orEmpty())) }
+    // Looks through the long texts in the background, the shorter ones first. What was found shows while more is looked at.
+    val excerpts = remember(needle) { mutableStateMapOf<String, String>() }
+    LaunchedEffect(history, needle, hideSecrets) {
+        if (needle.isEmpty()) return@LaunchedEffect
+        val long = history.filter { it.isLong && !(hideSecrets && it.header.sensitive) && it.key !in excerpts && !ClipSearch.matches(it, needle) }
+        // Not for every letter of a word.
+        if (long.isNotEmpty()) delay(150)
+        for (item in long.sortedBy { it.header.size }) {
+            val file = controller.contentFile(item) ?: continue
+            withContext(Dispatchers.IO) { runCatching { ClipSearch.excerpt(file.readText(), needle) }.getOrNull() }?.let { excerpts[item.key] = it }
         }
-        found.sortedByDescending { it.pinned } // stable: newest first within each group
+    }
+    val found = excerpts.keys.toSet()
+    val shown = remember(history, needle, hideSecrets, found) {
+        // A search never looks inside hidden clips: finding one by its text would give the text away.
+        val matching = if (needle.isEmpty()) history else history.filter {
+            !(hideSecrets && it.header.sensitive) && (it.key in found || ClipSearch.matches(it, needle))
+        }
+        matching.sortedByDescending { it.pinned } // stable: newest first within each group
     }
 
     fun offerUndo(text: String, removed: List<HistoryItem>) = messenger.show(text, undo) { controller.undoRemoval(removed) }
@@ -168,6 +185,7 @@ fun rememberHistoryList(controller: Controller): HistoryListState {
         severalDevices = devices.size > 1,
         now = now,
         query = query,
+        excerpts = excerpts,
         onQuery = {
             if (query == null && it != null) focusSearch = true
             query = it
@@ -199,7 +217,7 @@ fun rememberHistoryList(controller: Controller): HistoryListState {
                     .onFailure { messenger.show(openFailed) }
             }
         },
-        imageFile = controller::imageFile,
+        imageFile = controller::contentFile,
     )
 }
 
@@ -285,6 +303,7 @@ private fun HistoryRow(item: HistoryItem, state: HistoryListState, modifier: Mod
                         hidden -> stringResource(R.string.history_secret)
                         item.header.kind == ClipKind.IMAGE ->
                             stringResource(R.string.history_image, Formatter.formatShortFileSize(context, item.header.size.toLong()))
+                        item.key in state.excerpts -> state.excerpts.getValue(item.key)
                         item.preview.isEmpty() -> stringResource(R.string.history_blank)
                         item.header.kind == ClipKind.URL -> item.preview.removePrefix("https://")
                         else -> item.preview

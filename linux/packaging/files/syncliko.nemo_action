@@ -4,4 +4,4 @@ Name[ru]=Отправить через Syncliko
 Exec=syncliko-window %F
 Icon-Name=io.github.kdanet.Syncliko
 Selection=notnone
-Extensions=nodirs;
+Extensions=any;

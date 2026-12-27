@@ -67,6 +67,8 @@ en.Firewall=Letting your devices through the firewall…
 ru.Firewall=Разрешаем вашим устройствам подключаться…
 en.Forget=Forget your devices, too?%n%nYes: this computer leaves the network and its key is deleted. To come back it has to be paired again.%nNo: everything stays for the next installation. Received files stay in any case.
 ru.Forget=Забыть и ваши устройства?%n%nДа: компьютер выйдет из сети, его ключ будет удалён. Чтобы вернуться, его нужно сопрячь заново.%nНет: всё останется до следующей установки. Полученные файлы останутся в любом случае.
+en.OtherUser=The uninstaller runs as another user, so it can’t reach your devices: this computer stays in your network, and your key and what was copied lately stay in your profile.%n%nTo leave the network, choose No, open Syncliko, Settings, Leave the network, and uninstall it then.%n%nUninstall now?
+ru.OtherUser=Удаление идёт от имени другого пользователя, и ваши устройства ему недоступны: компьютер останется в вашей сети, а ключ и недавние копии останутся в вашем профиле.%n%nЧтобы выйти из сети, выберите «Нет», откройте в Syncliko «Настройки», «Выйти из сети», и удалите программу после этого.%n%nУдалить сейчас?
 
 [Tasks]
 ; Later there is a switch in the settings, so an update doesn't ask again.
@@ -170,6 +172,30 @@ begin
   Result := '';
 end;
 
+function GetCurrentProcessId: DWORD;
+external 'GetCurrentProcessId@kernel32.dll stdcall';
+function ProcessIdToSessionId(Process: DWORD; var Session: DWORD): BOOL;
+external 'ProcessIdToSessionId@kernel32.dll stdcall';
+
+{ Somebody without the rights of an administrator has had one type a password. Then the folder and the key of this process are those of the administrator.
+  Windows writes down who is signed in at each session. }
+function IsOtherUser: Boolean;
+var
+  Session: DWORD;
+  User: String;
+begin
+  Result := False;
+  if not ProcessIdToSessionId(GetCurrentProcessId, Session) then Exit;
+  if not RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\SessionData\' + IntToStr(Session), 'LoggedOnSAMUser', User) then Exit;
+  Result := (User <> '') and (CompareText(User, GetEnv('USERDOMAIN') + '\' + GetUserNameString) <> 0);
+  Log(Format('signed in: %s, here: %s', [User, GetUserNameString]));
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := not IsOtherUser or (SuppressibleMsgBox(CustomMessage('OtherUser'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES);
+end;
+
 { The agent leaves the network, which tells the other devices. Then its folder and its key go. }
 procedure Forget;
 var
@@ -203,7 +229,9 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
-    if SuppressibleMsgBox(CustomMessage('Forget'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+    if IsOtherUser then
+      CloseSyncliko
+    else if SuppressibleMsgBox(CustomMessage('Forget'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
       Forget
     else
       CloseSyncliko;

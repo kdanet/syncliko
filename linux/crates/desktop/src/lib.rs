@@ -3,6 +3,7 @@
 
 pub mod board;
 mod data_control;
+pub mod keys;
 pub mod notify;
 pub mod sleep;
 pub mod tray;

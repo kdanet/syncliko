@@ -118,6 +118,8 @@ public sealed partial class Node
         if (c.Nets.Count == 0 || IsOff(c.Peer))
         {
             c.Wire.Send(Message.Error("unauthorized", "not a member"));
+            // We were told that we are in, and the statements we have just swapped say otherwise: the other side never got our yes.
+            if (Promised(c.Peer) is { } net && RoleOf(net, _me) is null) ForgetPromise(c.Peer, net);
             Drop(c);
             return;
         }

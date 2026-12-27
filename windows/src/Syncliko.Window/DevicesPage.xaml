@@ -28,6 +28,11 @@
                                     <FontIcon Glyph="&#xE898;" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
+                            <MenuFlyoutItem Click="{x:Bind SendFolder}" Text="{x:Bind c:Texts.SendFolder}">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE8B7;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
                             <MenuFlyoutItem Click="{x:Bind Switch}" Text="{x:Bind SwitchText, Mode=OneWay}" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Click="{x:Bind Remove}" Text="{x:Bind c:Texts.RemoveMenu}">
@@ -64,6 +69,10 @@
                     <Button AutomationProperties.HelpText="{x:Bind Name, Mode=OneWay}" AutomationProperties.Name="{x:Bind c:Texts.ShowInFolder}" Click="{x:Bind Show}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind c:Texts.ShowInFolder}" Visibility="{x:Bind CanShow, Mode=OneWay}">
                         <FontIcon FontSize="16" Glyph="&#xE838;" />
                     </Button>
+                    <Button AutomationProperties.HelpText="{x:Bind Name, Mode=OneWay}" Click="{x:Bind SendAgain}" Content="{x:Bind c:Texts.SendAgain}" Visibility="{x:Bind CanSendAgain, Mode=OneWay}" />
+                    <Button AutomationProperties.HelpText="{x:Bind Name, Mode=OneWay}" AutomationProperties.Name="{x:Bind c:Texts.RemoveFromList}" Click="{x:Bind Remove}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind c:Texts.RemoveFromList}" Visibility="{x:Bind IsOver, Mode=OneWay}">
+                        <FontIcon FontSize="12" Glyph="&#xE711;" />
+                    </Button>
                 </StackPanel>
             </Grid>
         </DataTemplate>
@@ -98,6 +107,9 @@
                         <TextBlock x:Name="AddText" Text="{x:Bind c:Texts.AddDevice}" Visibility="Collapsed" />
                     </StackPanel>
                 </Button>
+                <Button AutomationProperties.Name="{x:Bind c:Texts.Recent}" Click="{x:Bind OpenRecent}" Style="{StaticResource IconButton}" ToolTipService.ToolTip="{x:Bind c:Texts.Recent}" Visibility="{x:Bind Main.IsRunning, Mode=OneWay}">
+                    <FontIcon FontSize="16" Glyph="&#xE81C;" />
+                </Button>
                 <ToggleButton Width="36" Height="36" Padding="0" AutomationProperties.Name="{x:Bind c:Texts.Pause}" Click="{x:Bind Main.TogglePause}" IsChecked="{x:Bind Checked(Main.Paused), Mode=OneWay}" ToolTipService.ToolTip="{x:Bind c:Texts.Pause}" Visibility="{x:Bind Main.IsList, Mode=OneWay}">
                     <FontIcon FontSize="16" Glyph="&#xE769;" />
                 </ToggleButton>
@@ -123,7 +135,10 @@
                 </StackPanel>
 
                 <StackPanel Visibility="{x:Bind Main.HasFiles, Mode=OneWay}">
-                    <TextBlock Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.Files}" />
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock VerticalAlignment="Bottom" Style="{StaticResource GroupTitle}" Text="{x:Bind c:Texts.Files}" />
+                        <HyperlinkButton Grid.Column="1" VerticalAlignment="Bottom" Click="{x:Bind Main.ClearFiles}" Content="{x:Bind c:Texts.Clear}" Visibility="{x:Bind Main.CanClear, Mode=OneWay}" />
+                    </Grid>
                     <ItemsControl Margin="0,4,0,0" IsTabStop="False" ItemTemplate="{StaticResource FileTemplate}" ItemsPanel="{StaticResource Rows}" ItemsSource="{x:Bind Main.Files}" />
                 </StackPanel>
             </StackPanel>

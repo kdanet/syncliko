@@ -104,7 +104,7 @@ public class BoardTests
         long now = 0;
         var e = new Echo(() => now);
         Copied Text(string s) => new("text", "", Encoding.UTF8.GetBytes(s), false);
-        e.Received("text", "one\ntwo\n"u8.ToArray());
+        e.Received([("text", "one\ntwo\n"u8.ToArray())]);
         Assert.Equal(Verdict.Echo, e.Check(Text("one\r\ntwo")));
         Assert.Equal(Verdict.New, e.Check(Text("three")));
         now += 20_000;
@@ -115,6 +115,23 @@ public class BoardTests
         Assert.Equal(Verdict.New, e.Check(Text("four")));
     }
 
+    /// <summary>The password, the name, the password once more: each is a new copy, however quick somebody is.</summary>
+    [Fact]
+    public void Only_what_is_there_now_can_be_an_echo()
+    {
+        var e = new Echo(() => 0);
+        Copied Text(string s) => new("text", "", Encoding.UTF8.GetBytes(s), false);
+        for (var i = 0; i < 10; i++) Assert.Equal((Verdict.New, Verdict.New), (e.Check(Text("password")), e.Check(Text("name"))));
+        Assert.Equal(Verdict.Echo, e.Check(Text("name")));
+        // Copied here, then something came from another device, then the first again
+        e.Received([("text", "theirs"u8.ToArray())]);
+        Assert.Equal(Verdict.Echo, e.Check(Text("theirs")));
+        Assert.Equal(Verdict.New, e.Check(Text("name")));
+        // Not clear yet whether it got there: both can come back
+        e.Received([("text", "theirs"u8.ToArray())], isUnsure: true);
+        Assert.Equal((Verdict.Echo, Verdict.Echo), (e.Check(Text("name")), e.Check(Text("theirs"))));
+    }
+
     /// <summary>Another bridge knows bitmaps only: what comes back is no longer the file we had.</summary>
     [Fact]
     public void A_picture_is_recognised_as_a_bitmap()
@@ -122,13 +139,13 @@ public class BoardTests
         var photo = Clip.OfImage("image/jpeg", [0xff, 0xd8, 0xff, 1]);
         var put = Board.ToPut(photo, new SmallDecoder(), 5, out var echoes)!;
         var e = new Echo(() => 0);
-        foreach (var (kind, data) in echoes) e.Received(kind, data);
+        e.Received(echoes);
         Assert.Equal(Verdict.Echo, e.Check(Board.Take(new Raw(Format.DibV5, put.Formats[1].Data, false))!));
         Assert.Equal(Verdict.New, e.Check(Board.Take(new Raw(Format.DibV5, Pictures.ToDibV5(PicturesTests.Sample(4, 4)), false))!));
     }
 
     [Fact]
-    public void The_lock_screen()
+    public async Task The_lock_screen()
     {
         long now = 0;
         var w = new Waiting(() => now) { IsLocked = true };
@@ -140,6 +157,22 @@ public class BoardTests
         Assert.Equal(p, w.Due()); // until it is there
         w.Clear();
         Assert.Null(w.Due());
+        // Somebody has just copied something: is it new?
+        var after = new TaskCompletionSource<bool>();
+        w.Add(p with { After = 1, Written = after });
+        w.IsUnsure = true;
+        Assert.Null(w.Due());
+        w.Copied(1); // that was before it
+        w.IsUnsure = false;
+        Assert.NotNull(w.Due());
+        w.Copied(2);
+        Assert.Null(w.Due());
+        Assert.False(await after.Task);
+        w.IsUnsure = true;
+        w.Add(p); // chosen by a person
+        Assert.NotNull(w.Due());
+        w.Done(true);
+        w.IsUnsure = false;
         w.IsLocked = true;
         w.Add(p);
         now = 120_001;

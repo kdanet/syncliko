@@ -31,6 +31,9 @@ static class Toast
         return s.Append("</toast>").ToString();
     }
 
+    /// <summary>In place of a key: somebody has swept the notification away.</summary>
+    public const string Dismissed = "-";
+
     static string Argument(string id, string key) => $"{id} {key}";
 
     /// <summary>The id of the notification and the key of the button; an empty key for a click beside the buttons.</summary>

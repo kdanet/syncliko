@@ -32,6 +32,9 @@ data class HistoryItem(
 ) {
     val key: String get() = header.id
 
+    /** There may be more text than [preview] has. */
+    val isLong: Boolean get() = header.kind != ClipKind.IMAGE && (header.size > PREVIEW_BYTES || preview.length >= PREVIEW_CHARS - 10)
+
     companion object {
         private const val PREVIEW_BYTES = 2_000
         private const val PREVIEW_CHARS = 300

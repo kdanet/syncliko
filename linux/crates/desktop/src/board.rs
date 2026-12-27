@@ -78,7 +78,7 @@ pub fn put_of(kind: &str, mime: &str, data: Vec<u8>, secret: bool) -> Option<Put
 }
 
 /// Recognises our own clips when another bridge (a virtual machine, a remote desktop) brings them back, and stops if two bridges
-/// throw one copy back and forth.
+/// throw one copy back and forth. Only what was there last can come back: whoever copies one thing, another, and the first again means it.
 #[derive(Default)]
 pub struct Echo { known: VecDeque<([u8; 32], Instant)>, bounces: VecDeque<Instant>, pub stopped_until: Option<Instant> }
 
@@ -86,12 +86,13 @@ pub struct Echo { known: VecDeque<([u8; 32], Instant)>, bounces: VecDeque<Instan
 pub enum Verdict { New, Echo, /** Automatic sending stops for a minute. */ Storm }
 
 impl Echo {
-    pub fn received(&mut self, kind: &str, data: &[u8]) { self.known.push_back((echo_hash(kind, data), Instant::now())); if self.known.len() > 8 { self.known.pop_front(); } }
+    /// Something goes on the clipboard, in one form or in several: a picture may come back as PNG or as JPEG.
+    pub fn received<'a>(&mut self, forms: impl IntoIterator<Item = (&'a str, &'a [u8])>) { self.known = forms.into_iter().map(|(k, d)| (echo_hash(k, d), Instant::now())).collect() }
 
     pub fn check(&mut self, c: &Copied) -> Verdict {
         let (hash, now) = (echo_hash(c.kind, &c.data), Instant::now());
         if self.stopped_until.is_some_and(|t| now < t) { return Verdict::Echo }
-        if !self.known.iter().any(|(h, at)| *h == hash && now - *at < Duration::from_secs(15)) { self.known.push_back((hash, now)); if self.known.len() > 8 { self.known.pop_front(); } return Verdict::New }
+        if !self.known.iter().any(|(h, at)| *h == hash && now - *at < Duration::from_secs(15)) { self.known = VecDeque::from([(hash, now)]); return Verdict::New }
         self.bounces.push_back(now);
         while self.bounces.front().is_some_and(|t| now - *t > Duration::from_secs(10)) { self.bounces.pop_front(); }
         if self.bounces.len() < 6 { return Verdict::Echo }
@@ -117,9 +118,14 @@ mod tests {
     #[test]
     fn notices_echoes_and_storms() {
         let mut e = Echo::default();
-        e.received("text", b"one\ntwo\n");
+        e.received([("text", &b"one\ntwo\n"[..])]);
         let again = |s: &str| made("text", "", s.as_bytes().to_vec(), false).unwrap();
         assert_eq!(e.check(&again("one\r\ntwo")), Verdict::Echo);
+        assert_eq!(e.check(&again("three")), Verdict::New);
+        // Something else in between, and it is meant
+        assert_eq!(e.check(&again("four")), Verdict::New);
+        assert_eq!(e.check(&again("three")), Verdict::New);
+        e.received([("text", &b"from the phone"[..])]);
         assert_eq!(e.check(&again("three")), Verdict::New);
         let all: Vec<_> = (0..6).map(|_| e.check(&again("three"))).collect();
         assert_eq!(all.iter().filter(|v| **v == Verdict::Storm).count(), 1);

@@ -69,7 +69,7 @@ static class Program
         using var shutdown = PosixSignalRegistration.Create(PosixSignal.SIGTERM, _ => End());
 
         using var windows = headless ? null : new WindowsDesktop(Quit, End);
-        var desktop = windows is null ? null : windows.Desktop = new Desktop(node, windows, new Wic());
+        var desktop = windows is null ? null : windows.Desktop = new Desktop(service, windows, new Wic());
         using var over = new CancellationTokenSource();
         // Not on a server, where nobody would see it, nor in a second instance.
         if (desktop is not null && WindowsMachine.Suffix.Length == 0) _ = WindowsMachine.Updates().Watch(desktop.Newer, over.Token);

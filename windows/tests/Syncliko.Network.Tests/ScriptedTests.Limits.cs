@@ -74,8 +74,9 @@ public partial class ScriptedTests
         await q.Hear<ClipMessage>();
         await p.Say(new AskClip());
         Assert.Equal("rejected", (await p.Hear<ErrorMessage>())!.Code);
+        // What was copied last stays what it was: here, nothing.
         await q.Say(new AskClip());
-        Assert.Equal("только для Q", Encoding.UTF8.GetString((await q.Hear<ClipMessage>())!.Payload.Span));
+        Assert.Equal("nothing copied yet", (await q.Hear<ErrorMessage>())!.Message);
         await node.Copy("всем");
         node.Node.SetMode(Mode.Paused);
         await q.Hear<Hello>(h => h.Mode == "paused");

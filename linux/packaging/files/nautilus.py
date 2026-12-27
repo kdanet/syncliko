@@ -8,7 +8,7 @@ from gi.repository import GObject, Nautilus
 
 class Syncliko(GObject.GObject, Nautilus.MenuProvider):
     def get_file_items(self, *args):
-        files = [f.get_location().get_path() for f in args[-1] if f.get_uri_scheme() == "file" and not f.is_directory()]
+        files = [f.get_location().get_path() for f in args[-1] if f.get_uri_scheme() == "file"]
         if not files or len(files) != len(args[-1]):
             return []
         russian = (locale.getlocale(locale.LC_MESSAGES)[0] or "").startswith("ru")

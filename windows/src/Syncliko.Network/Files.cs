@@ -12,8 +12,14 @@ public enum FileState
     Moving, Done, Failed,
 }
 
-/// <summary>A file on its way. `Path` is where a received one ended up, `Error` why one failed.</summary>
-public sealed record Transfer(string Id, Key Peer, string Name, long? Size, long Bytes, bool Sending, FileState State, string? Path = null, string? Error = null);
+/// <summary>A file on its way. `Path` is what is sent or where a received one ended up, `Error` why one failed.</summary>
+public sealed record Transfer(string Id, Key Peer, string Name, long? Size, long Bytes, bool Sending, FileState State, string? Path = null, string? Error = null)
+{
+    /// <summary>The name of the other device.</summary>
+    public string PeerName { get; init; } = "";
+    /// <summary>When it was like this, wall clock in ms.</summary>
+    public long At { get; init; }
+}
 
 /// <summary>A failure to tell the user in these words.</summary>
 sealed class FileException(string message) : Exception(message);
@@ -26,7 +32,7 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
     /// What may wait for the disk. The sender keeps to the window, and a second one may come with a new connection.
     const long MostWaiting = 4 * Window;
     /// Offers that wait for the user. An honest device offers one at a time.
-    const int MostHeld = 32;
+    const int MostHeld = 16;
 
     sealed class Outgoing(Transfer transfer, string path)
     {
@@ -52,7 +58,7 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
         public bool Put(ToReceiver m)
         {
             if (Interlocked.Add(ref _waiting, Weight(m)) <= MostWaiting) return Queue.Writer.TryWrite(m);
-            Queue.Writer.TryWrite(new ToReceiver(null, new FileCancel { Reason = "the other device sends too much at once" }));
+            Queue.Writer.TryWrite(new ToReceiver(null, new FileCancel { Reason = "failed" })); // it sends too much at once
             Queue.Writer.TryComplete();
             return false;
         }
@@ -70,20 +76,23 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
     readonly List<Outgoing> _queue = [];
     readonly Dictionary<string, Arriving> _incoming = [];
     readonly Dictionary<string, FileOffer> _held = [];
+    /// Allowed while the sender was away: they begin when it offers them again.
+    readonly List<string> _allowed = [];
     readonly List<string> _finished = [];
     /// Given up here, maybe while the sender was away: it will offer them again.
     readonly List<string> _refused = [];
 
+    /// <summary>What the other side gives as a reason is shown here, so it can't be just anything.</summary>
+    static string Reason(string said) => said is "cancelled" or "noSpace" ? said : "failed";
+
     static void Remember(List<string> ids, string id) { ids.Add(id); if (ids.Count > 64) ids.RemoveAt(0); }
 
-    public string Send(string path, long? size, Wire? wire)
+    public void Send(string id, string path, string name, string shown, long? size, Wire? wire)
     {
-        var id = Crypto.B64(Crypto.Random(16));
-        var transfer = new Transfer(id, peer, Path.GetFileName(path), size, 0, true, FileState.Waiting);
+        var transfer = new Transfer(id, peer, name, size, 0, true, FileState.Waiting, shown);
         report(transfer);
         _queue.Add(new Outgoing(transfer, path));
         Next(wire);
-        return id;
     }
 
     /// Offers the first file in the queue, unless one is on its way.
@@ -118,7 +127,13 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
 
     public void Cancel(string id, Wire? wire)
     {
-        var stopped = _held.Remove(id);
+        var stopped = false;
+        if (_held.Remove(id, out var o))
+        {
+            _allowed.Remove(id);
+            report(Of(o) with { State = FileState.Failed, Error = "cancelled" });
+            stopped = true;
+        }
         if (stopped || _incoming.ContainsKey(id)) Remember(_refused, id);
         if (_queue.Find(s => s.Transfer.Id == id) is { } s)
         {
@@ -142,6 +157,8 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
             report(s.Transfer with { State = FileState.Failed, Error = "the device was removed" });
         }
         _queue.Clear();
+        foreach (var o in _held.Values) report(Of(o) with { State = FileState.Failed, Error = "the device was removed" });
+        _held.Clear();
         foreach (var r in _incoming.Values) r.Put(default);
     }
 
@@ -162,7 +179,7 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
                 if (_finished.Contains(o.Id)) wire.Send(new FileDone { Id = o.Id });
                 else if (_refused.Contains(o.Id)) wire.Send(new FileCancel { Id = o.Id, Reason = "cancelled" });
                 else if (o.Id.Length > 64 || _incoming.Count >= 4 && !_incoming.ContainsKey(o.Id)) wire.Send(new FileCancel { Id = o.Id, Reason = "failed" });
-                else if (trusted || _incoming.ContainsKey(o.Id)) Accept(o, wire);
+                else if (trusted || _incoming.ContainsKey(o.Id) || _allowed.Remove(o.Id)) { _held.Remove(o.Id); Accept(o, wire); }
                 else if (_held.Count >= MostHeld && !_held.ContainsKey(o.Id)) wire.Send(new FileCancel { Id = o.Id, Reason = "failed" });
                 else
                 {
@@ -173,7 +190,11 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
             case FileAccept or FileProgress: ToSender(((At)m).Id, m); break;
             case FileDone d: ToSender(d.Id, m); break;
             case FileCancel c:
-                if (!ToSender(c.Id, m) && !ToTask(c.Id, m)) _held.Remove(c.Id);
+                if (!ToSender(c.Id, m) && !ToTask(c.Id, m) && _held.Remove(c.Id, out var held))
+                {
+                    _allowed.Remove(c.Id);
+                    report(Of(held) with { State = FileState.Failed, Error = Reason(c.Reason) });
+                }
                 break;
             case FileChunk c: ToTask(c.Id, m); break;
             case FileEnd e: ToTask(e.Id, m); break;
@@ -185,7 +206,15 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
 
     Transfer Of(FileOffer o) => new(o.Id, peer, SafeName(o.Name), o.Size is { } s ? (long)Math.Min(s, long.MaxValue) : null, 0, false, FileState.Moving);
 
-    public void Allow(string id, Wire? wire) { if (wire is not null && _held.Remove(id, out var o)) Accept(o, wire); }
+    public void Allow(string id, Wire? wire)
+    {
+        if (!_held.TryGetValue(id, out var o)) return;
+        if (wire is not null) { _held.Remove(id); Accept(o, wire); return; }
+        // The sender is away for a moment and will offer it again.
+        if (_allowed.Contains(id)) return;
+        _allowed.Add(id);
+        report(Of(o) with { State = FileState.Waiting });
+    }
 
     void Accept(FileOffer o, Wire wire)
     {
@@ -210,7 +239,7 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
                 var m = await answers.ReadAsync().ConfigureAwait(false);
                 if (m is FileAccept a) { start = a.Offset; break; }
                 if (m is FileDone) { report(t with { Bytes = t.Size ?? 0, State = FileState.Done }); return true; }
-                if (m is FileCancel c) throw new FileException(c.Reason);
+                if (m is FileCancel c) throw new FileException(Reason(c.Reason));
             }
             await using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
             if (start > (ulong)f.Length) throw new FileException("failed");
@@ -247,7 +276,7 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
                 {
                     case FileProgress p: confirmed = Math.Clamp((long)Math.Min(p.Offset, long.MaxValue), confirmed, offset); t = t with { Bytes = confirmed }; report(t); break;
                     case FileDone: report(t with { Bytes = t.Size ?? t.Bytes, State = FileState.Done }); return true;
-                    case FileCancel c: throw new FileException(c.Reason);
+                    case FileCancel c: throw new FileException(Reason(c.Reason));
                 }
             }
         }
@@ -303,7 +332,7 @@ sealed class Files(Key peer, string folder, Action<Transfer> report, Action<stri
                         wire?.Send(new FileDone { Id = t.Id });
                         report(t with { State = FileState.Done, Path = place });
                         return;
-                    case FileCancel c: throw new FileException(c.Reason);
+                    case FileCancel c: throw new FileException(Reason(c.Reason));
                 }
             }
         }

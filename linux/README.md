@@ -8,7 +8,7 @@ its command line, and the window.
 | `protocol` | Statements, membership, clips, frames. Pure: no network, no clock |
 | `net` | TLS 1.3, connections, pairing, files, Bonjour |
 | `cli` | `syncliko`: the service (`syncliko run`), the desktop agent (`syncliko agent`) and all commands |
-| `desktop` | Clipboard (X11 and `ext-data-control`), notifications, tray icon, sleep |
+| `desktop` | Clipboard (X11 and `ext-data-control`), the keys for quick paste, notifications, tray icon, sleep |
 | `window` | The GTK 4 / libadwaita window. A client of the service's socket |
 
 ## Build
@@ -28,10 +28,23 @@ syncliko pair               # shows a code for the other device
 syncliko join               # reads an invite from the other device
 echo hi | syncliko copy     # on all your devices
 syncliko paste
-syncliko send report.pdf --to Pixel
+syncliko send report.pdf --to Pixel      # a folder goes as a zip
+syncliko-window --recent                 # what was copied lately, to paste it
 ```
 
-A machine without a desktop joins as a server: it gets only what you send to it, and can't add devices.
+A machine without a desktop joins as a server: it gets only what you send to it, and can't add devices. `syncliko pair --full` on the other side makes it a full one.
+
+## Recent and quick paste
+
+What you copy and what your devices send is kept in `~/.local/share/syncliko/recent`, readable only by you: 30 clips, 100 or none, and those you pin. Only while the
+agent of a desktop runs, so a server keeps nothing. Ctrl+Alt+V opens the list in any program, Enter pastes. Press V again while Ctrl+Alt are down to go
+through the list, and let go to paste.
+
+| Desktop | The keys | Pasting |
+| --- | --- | --- |
+| X11 | work at once | by itself |
+| GNOME 48+, KDE, Hyprland on Wayland | choose them in Settings; the desktop asks once | press Ctrl+V |
+| Others on Wayland | bind `syncliko-window --recent` in the settings of the desktop | press Ctrl+V |
 
 ## Which desktops
 

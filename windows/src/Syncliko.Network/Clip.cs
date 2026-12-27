@@ -103,8 +103,9 @@ sealed record Current
 /// <summary>Which copy is the current one. `running` is <see cref="Clock.Running"/>, a clock that doesn't stop while the device sleeps.</summary>
 sealed class ClipOrder
 {
-    readonly record struct Copy(ulong Stamp, string Origin, string Id, long At);
+    internal readonly record struct Copy(ulong Stamp, string Origin, string Id, long At);
     Copy? _current;
+    public Copy? Current => _current;
 
     public ulong Highest { get; private set; }
 
@@ -118,6 +119,12 @@ sealed class ClipOrder
         _current = new Copy(Highest, origin, id, running);
         return Highest;
     }
+
+    /// <summary>The place of a copy, if it is still the current one.</summary>
+    public ulong? StampOf(string id) => _current is { } c && c.Id == id ? c.Stamp : null;
+
+    /// <summary>The copy made here was none.</summary>
+    public void TakeBack(Copy? before) => _current = before;
 
     /// <summary>Learnt from a header or a hello. False: out of range, a protocol error.</summary>
     public bool Learn(ulong stamp)

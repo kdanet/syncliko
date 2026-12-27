@@ -32,12 +32,14 @@ public sealed partial class MainWindow : Window, IUi
     public MainModel Main { get; }
     public PairModel Pair { get; }
     public SettingsModel Settings { get; }
+    public RecentModel Recent { get; }
 
     public MainWindow()
     {
         var agent = Agent.Connect();
         Main = new MainModel(agent, this);
         Pair = new PairModel(agent, this);
+        Recent = new RecentModel(agent, OpenPage);
         Settings = new SettingsModel(Main, new Autostart(), new Updates(new UpdateMemory(), Version, Updates.Asset, Updates.GitHub(Version)), this);
         InitializeComponent();
         _handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -49,11 +51,12 @@ public sealed partial class MainWindow : Window, IUi
 
         _clock = DispatcherQueue.CreateTimer();
         _clock.Interval = TimeSpan.FromSeconds(30);
-        _clock.Tick += (_, _) => Main.Tick();
+        _clock.Tick += (_, _) => { Main.Tick(); Recent.Tick(); };
         _clock.Start();
         Closed += (_, _) => { _clock.Stop(); Pair.Cancel(); _closed.Cancel(); };
         Pages.Navigate(typeof(DevicesPage), this);
         _ = Main.Follow(_closed.Token);
+        _ = Recent.Follow(_closed.Token);
     }
 
     // Size
@@ -91,6 +94,9 @@ public sealed partial class MainWindow : Window, IUi
 
     /// <summary>From the icon next to the clock. Whoever is at it already, or has a question to answer, stays there.</summary>
     internal void AddDevice() { if (_dialog is null && Pages.Content is not PairPage) Open(typeof(PairPage)); }
+
+    /// <summary>The same for the list of recent clips.</summary>
+    internal void ShowRecent() { if (_dialog is null && Pages.Content is not (PairPage or RecentPage)) Open(typeof(RecentPage)); }
 
     internal bool Back()
     {
@@ -167,6 +173,12 @@ public sealed partial class MainWindow : Window, IUi
         catch (COMException e) { Main.Say(e.Message, error: true); return []; }
     }
 
+    public async Task<string?> PickFolder(string device)
+    {
+        try { return (await new FolderPicker(AppWindow.Id) { CommitButtonText = Texts.SendTo(device) }.PickSingleFolderAsync())?.Path; }
+        catch (COMException e) { Main.Say(e.Message, error: true); return null; }
+    }
+
     public async Task<bool> Verify(string reason)
     {
         try
@@ -179,10 +191,11 @@ public sealed partial class MainWindow : Window, IUi
         catch (COMException) { return true; }
     }
 
-    /// <summary>A name can't contain a quote on Windows, so it stays one argument whatever the other device has called it.</summary>
+    /// <summary>A name can't contain a quote on Windows, so it stays one argument whatever the other device has called it. With the full path of Explorer: Windows would look for it next
+    /// to us first.</summary>
     public void ShowInFolder(string path)
     {
-        try { using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false }); }
+        try { using var _ = Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"/select,\"{path}\"") { UseShellExecute = false }); }
         catch (System.ComponentModel.Win32Exception e) { Main.Say(e.Message, error: true); }
     }
 

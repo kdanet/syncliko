@@ -24,15 +24,16 @@ sealed class Bonjour : IDiscovery, IRefresh
         return id;
     }
 
-    /// <summary>A question to Windows. It doesn't say when it is done with a cancelled one, so what belongs to that stays in memory; <see cref="Free"/> is for an answered one.</summary>
+    /// <summary>A question to Windows. It has to be cancelled also after the answer, and nobody says when Windows is done with it, so what belongs to it stays in memory: a few hundred
+    /// bytes. <see cref="Free"/> is only for one that Windows didn't take.</summary>
     sealed unsafe class Question(string name)
     {
         public nint Id;
         public readonly DNS_SERVICE_CANCEL* Cancel = Zeroed<DNS_SERVICE_CANCEL>();
         public readonly char* Name = (char*)Marshal.StringToHGlobalUni(name);
         public void* Request;
-        /// <summary>Answered: there is nothing left to cancel.</summary>
-        public volatile bool IsOver;
+        /// <summary>Windows didn't take it: there is nothing to cancel.</summary>
+        public bool IsRefused;
 
         public void Free() { Marshal.FreeHGlobal((nint)Name); NativeMemory.Free(Cancel); NativeMemory.Free(Request); }
     }
@@ -122,7 +123,6 @@ sealed class Bonjour : IDiscovery, IRefresh
             var q = _questions[name] = new Question(Instances.FullName(name));
             q.Id = Expect((status, answer) =>
             {
-                q.IsOver = true;
                 if (status != 0 || answer == 0) return;
                 _instances.Answered(name);
                 Tell(name, (DNS_SERVICE_INSTANCE*)answer);
@@ -133,10 +133,10 @@ sealed class Bonjour : IDiscovery, IRefresh
             request->QueryName = q.Name;
             request->pResolveCompletionCallback = &OnInstance;
             request->pQueryContext = (void*)q.Id;
-            if (PInvoke.DnsServiceResolve(request, q.Cancel) != PInvoke.DNS_REQUEST_PENDING) q.IsOver = true;
+            if (PInvoke.DnsServiceResolve(request, q.Cancel) != PInvoke.DNS_REQUEST_PENDING) q.IsRefused = true;
         }
         if (old is null) return;
-        if (old.IsOver) old.Free(); else PInvoke.DnsServiceResolveCancel(old.Cancel);
+        if (old.IsRefused) old.Free(); else PInvoke.DnsServiceResolveCancel(old.Cancel);
     }
 
     unsafe void Tell(string name, DNS_SERVICE_INSTANCE* i)
@@ -250,7 +250,7 @@ sealed class Bonjour : IDiscovery, IRefresh
         }
         // Nothing is added any more.
         if (_browsing is { } b) { Calls.TryRemove(b.Id, out _); PInvoke.DnsServiceBrowseCancel(b.Cancel); }
-        foreach (var q in _questions.Values) if (Calls.TryRemove(q.Id, out _) && !q.IsOver) PInvoke.DnsServiceResolveCancel(q.Cancel);
+        foreach (var q in _questions.Values) if (Calls.TryRemove(q.Id, out _) && !q.IsRefused) PInvoke.DnsServiceResolveCancel(q.Cancel);
         _again.Dispose();
         // The goodbye, so that nobody calls a device that has gone.
         _announcing.Wait(1_000);

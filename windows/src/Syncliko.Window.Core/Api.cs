@@ -15,6 +15,12 @@ public sealed record Request([property: JsonPropertyOrder(-1)] string Do)
     public string? Path { get; init; }
     public string? To { get; init; }
     public string? Id { get; init; }
+    public IReadOnlyList<string>? Ids { get; init; }
+    public string? Search { get; init; }
+    public bool? Paste { get; init; }
+    public int? Limit { get; init; }
+    public bool? Hides { get; init; }
+    public string? Shortcut { get; init; }
 
     public static Request Status() => new("status");
     public static Request Watch() => new("watch");
@@ -32,6 +38,19 @@ public sealed record Request([property: JsonPropertyOrder(-1)] string Do)
     public static Request Send(string path, string to) => new("send") { Path = path, To = to };
     public static Request AllowFile(string id) => new("allowFile") { Id = id };
     public static Request CancelFile(string id) => new("cancelFile") { Id = id };
+
+    public static Request Files() => new("files");
+    /// <summary>Without ids all that are through.</summary>
+    public static Request ForgetFiles(params string[] ids) => new("forgetFiles") { Ids = ids };
+    public static Request Recent(string search = "") => new("recent") { Search = search };
+    public static Request Pick(string id, bool paste) => new("pick") { Id = id, Paste = paste };
+    public static Request Pin(string id, bool on) => new("pin") { Id = id, On = on };
+    /// <summary>Without ids all that aren't pinned.</summary>
+    public static Request Forget(params string[] ids) => new("forget") { Ids = ids };
+    public static Request Undo() => new("undo");
+    public static Request KeepLimit(int limit) => new("keep") { Limit = limit };
+    public static Request KeepHides(bool on) => new("keep") { Hides = on };
+    public static Request KeepShortcut(string keys) => new("keep") { Shortcut = keys };
 
     public string ToJson() => JsonSerializer.Serialize(this, Wire.Default.Request);
 }
@@ -71,6 +90,9 @@ public record Answer
                 "nearby" => o.Deserialize(Wire.Default.Nearby),
                 "file" => o.Deserialize(Wire.Default.Transfer),
                 "notice" => o.Deserialize(Wire.Default.Notice),
+                "files" => o.Deserialize(Wire.Default.FileList),
+                "recent" => o.Deserialize(Wire.Default.RecentList),
+                "recentChanged" => new RecentChanged(),
                 "clip" or "offered" or "delivered" => new Copied(),
                 _ => new Answer(),
             };
@@ -81,7 +103,7 @@ public record Answer
 
 public sealed record Fine : Answer;
 
-/// <summary>Something was copied somewhere. The window shows no clips.</summary>
+/// <summary>Something was copied somewhere. The window hears of it by <see cref="RecentChanged"/>.</summary>
 public sealed record Copied : Answer;
 
 public sealed record Failed(string Message, string Code = "") : Answer;
@@ -105,15 +127,56 @@ public sealed record Paired(string Name) : Answer;
 /// <summary>Pairs of key and name.</summary>
 public sealed record Nearby(IReadOnlyList<string[]> Devices) : Answer;
 
-/// <summary>A file on its way. State: waiting, asking, moving, done or failed.</summary>
+/// <summary>A file on its way. State: preparing (a folder is being packed), waiting, asking, moving, done or failed.</summary>
 public sealed record Transfer(string Id, string Name, string State) : Answer
 {
     public long? Size { get; init; }
     public long Bytes { get; init; }
     public bool Sending { get; init; }
+    /// <summary>What is sent, or where a received one is.</summary>
     public string? Path { get; init; }
     public string? Error { get; init; }
+    /// <summary>Key and name of the other device.</summary>
+    public string Peer { get; init; } = "";
+    public string PeerName { get; init; } = "";
 }
+
+public sealed record FileList([property: JsonPropertyName("files")] IReadOnlyList<Transfer> All) : Answer;
+
+/// <summary>Something in Recent. Kind: text, url or image.</summary>
+public sealed record RecentClip(string Id, string Kind)
+{
+    public bool Secret { get; init; }
+    public long Size { get; init; }
+    public long At { get; init; }
+    /// <summary>Copied here; otherwise it came from Peer.</summary>
+    public bool Sent { get; init; }
+    public string? Peer { get; init; }
+    public bool Pinned { get; init; }
+    /// <summary>The beginning of a text on one line. Empty for a hidden secret.</summary>
+    public string Preview { get; init; } = "";
+    /// <summary>The words that were searched for, if they aren't at the beginning.</summary>
+    public string? Excerpt { get; init; }
+    /// <summary>Where the content is.</summary>
+    public string File { get; init; } = "";
+}
+
+/// <summary>Pinned ones first, the newest first in each group.</summary>
+public sealed record RecentList(IReadOnlyList<RecentClip> Clips) : Answer
+{
+    public int Limit { get; init; } = 30;
+    public bool Hides { get; init; } = true;
+    public string Shortcut { get; init; } = "";
+    /// <summary>Another program has these keys.</summary>
+    public bool Refused { get; init; }
+    /// <summary>How many could be brought back.</summary>
+    public int Removed { get; init; }
+    public bool Paused { get; init; }
+    /// <summary>There is no other device, so nothing is kept.</summary>
+    public bool Alone { get; init; }
+}
+
+public sealed record RecentChanged : Answer;
 
 public sealed record Notice(string Message) : Answer;
 
@@ -128,4 +191,6 @@ public sealed record Notice(string Message) : Answer;
 [JsonSerializable(typeof(Nearby))]
 [JsonSerializable(typeof(Transfer))]
 [JsonSerializable(typeof(Notice))]
+[JsonSerializable(typeof(FileList))]
+[JsonSerializable(typeof(RecentList))]
 sealed partial class Wire : JsonSerializerContext;

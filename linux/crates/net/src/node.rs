@@ -31,7 +31,7 @@ pub struct Config {
     pub name: Option<String>,
     pub os: String,
     pub version: String,
-    /// Joins as a limited device unless the other side chooses otherwise.
+    /// Joins as a limited device unless the other side chooses otherwise. See [`Node::has_desktop`].
     pub headless: bool,
     /// None: the usual port, or a free one.
     pub port: Option<u16>,
@@ -79,6 +79,8 @@ pub enum Event {
     /// A limited device asks for the clipboard: [`Node::give`].
     Asked { key: Key, name: String },
     File(Transfer),
+    /// A device won't give its clipboard, for this reason; see [`Node::ask`].
+    Refused(String),
     /// A device's clock is off by this many ms.
     WrongClock { name: String, by: i64 },
     /// Two machines use the same key.
@@ -103,9 +105,10 @@ enum Command {
     Mode(Mode),
     Copy { header: Box<ClipHeader>, content: Vec<u8>, only: Vec<Key>, reply: Reply<usize> },
     Current(Reply<Option<Clip>>),
-    Ask(Reply<bool>),
-    Give { key: Key, yes: bool },
-    SendFile(Key, PathBuf, Reply<String>),
+    Ask(Reply<usize>),
+    Give { key: Key, yes: bool, minutes: u64 },
+    HasDesktop,
+    SendFile(Key, PathBuf, Option<String>, Reply<String>),
     CancelFile(String),
     AllowFile(String),
     Bye(&'static str, Reply<()>),
@@ -151,10 +154,15 @@ impl Node {
     /// Sends a copy made here. With `only` it goes to these devices alone. Returns to how many it went.
     pub async fn copy(&self, header: ClipHeader, content: Vec<u8>, only: Vec<Key>) -> usize { ask!(self, |reply| Command::Copy { header: Box::new(header), content, only, reply }).unwrap_or(0) }
     pub async fn current(&self) -> Option<Clip> { ask!(self, |reply| Command::Current(reply)).ok().flatten() }
-    /// Asks the others for the clipboard. False if nobody is connected.
-    pub async fn ask(&self) -> bool { ask!(self, |reply| Command::Ask(reply)).unwrap_or(false) }
-    pub fn give(&self, key: Key, yes: bool) { let _ = self.commands.send(Command::Give { key, yes }); }
-    pub async fn send_file(&self, to: Key, path: PathBuf) -> String { ask!(self, |reply| Command::SendFile(to, path, reply)).unwrap_or_default() }
+    /// Asks the others for the clipboard. Returns how many: each sends a clip or an [`Event::Refused`].
+    pub async fn ask(&self) -> usize { ask!(self, |reply| Command::Ask(reply)).unwrap_or(0) }
+    /// For so many `minutes` it needn't ask again; 0: only this once.
+    pub fn give(&self, key: Key, yes: bool, minutes: u64) { let _ = self.commands.send(Command::Give { key, yes, minutes }); }
+    /// Somebody works at this machine, which wasn't known at the start: a service may start before the desktop does.
+    pub fn has_desktop(&self) { let _ = self.commands.send(Command::HasDesktop); }
+    pub async fn send_file(&self, to: Key, path: PathBuf) -> String { ask!(self, |reply| Command::SendFile(to, path, None, reply)).unwrap_or_default() }
+    /// The same under an id that is known before, from [`new_id`].
+    pub async fn send_file_as(&self, to: Key, path: PathBuf, id: String) { let _ = ask!(self, |reply| Command::SendFile(to, path, Some(id), reply)); }
     pub fn cancel_file(&self, id: String) { let _ = self.commands.send(Command::CancelFile(id)); }
     pub fn allow_file(&self, id: String) { let _ = self.commands.send(Command::AllowFile(id)); }
     /// Says goodbye, so that nobody wakes this device by dialling it.
@@ -194,7 +202,7 @@ struct Dial { next: u64, wait: u64, busy: bool, /** It said goodbye. */ asleep: 
 enum Inner { Accepted(io::Result<Secured>, SocketAddr), Dialled { whom: Whom, result: Result<(Secured, Endpoint), io::Error> } }
 
 #[derive(Clone, Debug)]
-enum Whom { Member(Key), Found(String, Vec<Hash>), Pair(Box<(How, Option<Vec<u8>>, Key)>) }
+enum Whom { Member(Key), Found(String, Vec<Hash>), Pair(Box<(How, Option<Vec<u8>>, Key)>, /** Which attempt. */ u64) }
 
 struct State {
     config: Config, store: Store, identity: Identity, me: Key, tls: Arc<Tls>, port: u16, events: broadcast::Sender<Event>,
@@ -202,17 +210,23 @@ struct State {
     conns: HashMap<ConnId, Conn>, next_conn: ConnId,
     frames: mpsc::Sender<(ConnId, Incoming)>, inner: mpsc::UnboundedSender<Inner>, frames_rx: Option<mpsc::Receiver<(ConnId, Incoming)>>, inner_rx: Option<mpsc::UnboundedReceiver<Inner>>,
     dials: HashMap<Key, Dial>, calls: BTreeMap<Key, VecDeque<(String, u64)>>,
-    window: Option<Window>, pairing: Option<ConnId>, joining: bool, /** A network started for this pairing only. */ started: Option<Hash>,
-    held: Option<Held>, /** What may still be asked for, and in which networks. */ kept: VecDeque<(Clip, Vec<Hash>)>, seen: VecDeque<String>, fetch: Option<Fetch>, asked: BTreeSet<Key>,
+    window: Option<Window>, pairing: Option<ConnId>, joining: bool, /** Counts attempts to join, so that the end of an old one means nothing to the next. */ attempt: u64, /** A network started for this pairing only. */ started: Option<Hash>,
+    held: Option<Held>, /** What may still be asked for, and in which networks. */ kept: VecDeque<(Clip, Vec<Hash>)>, seen: VecDeque<String>, fetch: Option<Fetch>, /** Limited devices that asked for the clipboard, and when. */ asked: BTreeMap<Key, u64>, /** Those that needn't ask until then. */ given: BTreeMap<Key, u64>, /** Until when others may refuse what we asked for. */ asking_until: u64,
     files: HashMap<Key, Files>, reports: mpsc::UnboundedSender<Transfer>, reports_rx: Option<mpsc::UnboundedReceiver<Transfer>>,
     discovery: Option<Discovery>, found: HashMap<String, (Found, Option<Key>, u64)>, found_rx: Option<mpsc::UnboundedReceiver<Found>>, addresses: Vec<IpAddr>,
     /// Automatic copies wait until then: after a long absence the others may know of a removal.
-    hold_until: u64, last_contact: u64, informed: BTreeSet<Key>,
+    hold_until: u64, /** Who copied meanwhile learns then to how many it went. */ held_reply: Option<Reply<usize>>, last_contact: u64, informed: BTreeSet<Key>,
     /// We said goodbye and call nobody until then.
     quiet_until: u64,
+    /// Calls that aren't through with TLS yet, the oldest first. Anybody can make them.
+    handshakes: VecDeque<tokio::task::AbortHandle>,
 }
 
 const TICK: Duration = Duration::from_millis(500);
+const MOST_HANDSHAKES: usize = 32;
+
+/// Something another device says, for the user to read.
+fn spoken(text: &str) -> String { text.chars().filter(|c| !c.is_control()).take(200).collect() }
 
 fn endpoint(ip: IpAddr, port: u16) -> Endpoint { Endpoint { host: ip.to_string(), kind: if sys::is_overlay(ip) { "overlay" } else { "lan" }.into(), port } }
 
@@ -229,9 +243,9 @@ impl State {
         let mode = if store.paused { Mode::Paused } else { Mode::Auto };
         let mut s = State {
             me: identity.signer.key(), config, store, identity, tls, port, events, run_id: b64(random::<9>()), seq: 0, mode, order, conns: HashMap::new(), next_conn: 1,
-            frames, inner, frames_rx: Some(frames_rx), inner_rx: Some(inner_rx), dials: HashMap::new(), calls: BTreeMap::new(), window: None, pairing: None, joining: false, started: None,
-            held: None, kept: VecDeque::new(), seen: VecDeque::new(), fetch: None, asked: BTreeSet::new(), files: HashMap::new(), reports, reports_rx: Some(reports_rx),
-            discovery, found: HashMap::new(), found_rx: Some(found_rx), addresses: sys::addresses(), hold_until: 0, last_contact: 0, informed: BTreeSet::new(), quiet_until: 0,
+            frames, inner, frames_rx: Some(frames_rx), inner_rx: Some(inner_rx), dials: HashMap::new(), calls: BTreeMap::new(), window: None, pairing: None, joining: false, attempt: 0, started: None,
+            held: None, kept: VecDeque::new(), seen: VecDeque::new(), fetch: None, asked: BTreeMap::new(), given: BTreeMap::new(), asking_until: 0, files: HashMap::new(), reports, reports_rx: Some(reports_rx),
+            discovery, found: HashMap::new(), found_rx: Some(found_rx), addresses: sys::addresses(), hold_until: 0, held_reply: None, last_contact: 0, informed: BTreeSet::new(), quiet_until: 0, handshakes: VecDeque::new(),
         };
         let last = s.store.known.values().map(|k| k.seen).max().unwrap_or(0);
         if last != 0 && sys::wall().saturating_sub(last) > 3_600_000 { s.hold_until = sys::running() + 3_000 }
@@ -245,6 +259,8 @@ impl State {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_tick = sys::running();
+        // Out of file descriptors, for example: the next tick tries again.
+        let mut deaf = false;
         loop {
             tokio::select! {
                 c = commands.recv() => match c { Some(c) => self.command(c), None => break },
@@ -252,8 +268,9 @@ impl State {
                 Some(i) = inner.recv() => self.inner(i),
                 Some(t) = reports.recv() => self.reported(t),
                 Some(f) = found.recv() => self.discovered(f),
-                a = listener.accept() => if let Ok((tcp, from)) = a { self.accept(tcp, from) } else { tokio::time::sleep(Duration::from_millis(100)).await },
+                a = listener.accept(), if !deaf => if let Ok((tcp, from)) = a { self.accept(tcp, from) } else { deaf = true },
                 _ = tick.tick() => {
+                    deaf = false;
                     let now = sys::running();
                     // Nobody told us that we slept, but the clock did.
                     if now - last_tick > 30_000 { self.woke() }
@@ -317,6 +334,7 @@ impl State {
                 if invite.is_some() { self.window = None }
                 if let Some(id) = own { self.pairing_failed(id, PairError::Declined, true) }
                 else if invite.is_none() && self.joining {
+                    self.attempt += 1;
                     match self.conns.iter().find(|(_, c)| c.dialled && matches!(c.phase, Phase::Pairing(_))).map(|(i, _)| *i) {
                         Some(id) => self.pairing_failed(id, PairError::Declined, true),
                         None => { self.joining = false; self.emit(Event::PairingFailed(PairError::Declined)) }
@@ -324,7 +342,7 @@ impl State {
                 }
                 self.announce();
             }
-            Command::Nearby(r) => { let _ = r.send(self.found.values().filter_map(|(f, _, _)| Some((Key::parse(f.key.as_ref()?)?, f.pairing.clone()?))).collect()); }
+            Command::Nearby(r) => { let _ = r.send(self.found.values().filter_map(|(f, _, _)| Some((Key::parse(f.key.as_ref()?)?, clean_name(f.pairing.as_ref()?)))).collect()); }
             Command::Join(j) => self.join(j),
             Command::Answer { yes, limited } => self.answered(yes, limited),
             Command::Adopt(keys, r) => { let _ = r.send(self.adopt(keys)); }
@@ -333,15 +351,25 @@ impl State {
             Command::StartOver => { self.store.networks.clear(); self.order = Order::default(); self.held = None; for k in self.store.known.values_mut() { k.promised = None } self.changed(); }
             Command::Switch(key, on) => { self.store.known.entry(key).or_default().off = !on; if !on { self.close_peer(key) } else { self.dials.remove(&key); } self.changed(); }
             Command::Mode(m) => { self.mode = m; self.store.paused = m == Mode::Paused; if self.store.paused { self.fetch = None } self.save(); self.greet_again(None); self.emit(Event::Changed); }
-            Command::Copy { header, content, only, reply } => { let _ = reply.send(self.copied(*header, content, only)); }
+            Command::Copy { header, content, only, reply } => {
+                let waits = only.is_empty() && self.mode != Mode::Paused && sys::running() < self.hold_until;
+                let sent = self.copied(*header, content, only);
+                if let Some(old) = self.held_reply.take() { let _ = old.send(0); }
+                if waits { self.held_reply = Some(reply) } else { let _ = reply.send(sent); }
+            }
             Command::Current(r) => { let _ = r.send(self.held.as_ref().map(|h| h.clip.clone())); }
             Command::Ask(r) => {
                 let ids: Vec<ConnId> = self.conns.iter().filter(|(_, c)| matches!(c.phase, Phase::Up(_)) && !self.is_limited(c.peer)).map(|(i, _)| *i).collect();
                 for id in &ids { self.conns[id].wire.send(Message::AskClip(AskClip::default())) }
-                let _ = r.send(!ids.is_empty());
+                self.asking_until = sys::running() + 90_000;
+                let _ = r.send(ids.len());
             }
-            Command::Give { key, yes } => self.give(key, yes),
-            Command::SendFile(to, path, r) => { let _ = r.send(self.with_files(to, |f, w| f.send(path, w))); }
+            Command::Give { key, yes, minutes } => {
+                if yes && minutes > 0 { self.given.insert(key, sys::running() + minutes * 60_000); } else if !yes { self.given.remove(&key); }
+                self.give(key, yes)
+            }
+            Command::HasDesktop => self.config.headless = false,
+            Command::SendFile(to, path, id, r) => { let _ = r.send(self.with_files(to, |f, w| f.send(path, id.unwrap_or_else(crate::files::new_id), w))); }
             Command::CancelFile(id) => for k in self.files.keys().copied().collect::<Vec<_>>() { self.with_files(k, |f, w| f.cancel(&id, w)); },
             Command::AllowFile(id) => for k in self.files.keys().copied().collect::<Vec<_>>() { self.with_files(k, |f, w| f.allow(&id, w)); },
             Command::Bye(reason, r) => {
@@ -395,7 +423,8 @@ impl State {
             }
         }
         let members: BTreeSet<Key> = self.members().into_keys().collect();
-        self.files.retain(|k, _| members.contains(k));
+        for (_, mut f) in self.files.extract_if(|k, _| !members.contains(k)) { f.close() }
+        self.given.retain(|k, _| members.contains(k));
         let known = &self.store.known;
         self.dials.retain(|k, _| members.contains(k) || known.get(k).is_some_and(|k| k.promised.is_some()));
         self.announce();
@@ -432,7 +461,9 @@ impl State {
         let (mut done, mut problem) = (false, None);
         for i in 0..self.store.networks.len() {
             let mut n = self.store.networks[i].clone();
-            if n.view().role(self.me).is_none() || !keys.iter().any(|k| n.view().role(*k).is_some()) { continue }
+            // Whoever was put out by somebody else may still put out the thief who did it.
+            let is_ours = { let v = n.view(); v.role(self.me).is_some() || v.removed_by(self.me).is_some_and(|by| by != self.me) };
+            if !is_ours || !keys.iter().any(|k| n.view().role(*k).is_some()) { continue }
             match n.remove(&self.identity.signer, &keys) {
                 Ok(_) if keys.iter().any(|k| n.view().role(*k).is_some()) => problem = Some("the device is still in; start a new network".to_owned()),
                 Ok(id) => {
@@ -480,7 +511,8 @@ impl State {
             },
         };
         self.joining = true;
-        self.dial(Whom::Pair(Box::new((how, token, key))), Some(key), places);
+        self.attempt += 1;
+        self.dial(Whom::Pair(Box::new((how, token, key)), self.attempt), Some(key), places);
     }
 
     fn pairing_failed(&mut self, id: ConnId, why: PairError, tell: bool) {
@@ -608,7 +640,8 @@ impl State {
         // Once, at the start.
         let digests = match &c.phase { Phase::Called => &none, Phase::Syncing(s) if s.sent == 0 => &s.digests, _ => return self.drop_conn(id, "unexpected summary") };
         let answer = !c.dialled;
-        let both: Vec<(Hash, bool)> = theirs.nets.iter().filter_map(|s| { let net = unb64_32(&s.net)?; let n = self.net(&net)?; Some((net, unb64_32(&s.digest) == Some(digests.get(&net).copied().unwrap_or_else(|| n.digest())))) }).collect();
+        let mut named = BTreeSet::new();
+        let both: Vec<(Hash, bool)> = theirs.nets.iter().filter(|s| named.insert(&s.net)).filter_map(|s| { let net = unb64_32(&s.net)?; let n = self.net(&net)?; Some((net, unb64_32(&s.digest) == Some(digests.get(&net).copied().unwrap_or_else(|| n.digest())))) }).collect();
         if both.is_empty() { c.wire.send(Message::error("unauthorized", "no common network")); return self.drop_conn(id, "no common network") }
         let nets: Vec<Hash> = both.iter().map(|b| b.0).collect();
         if answer { c.wire.send(self.summary(&nets)) }
@@ -674,7 +707,12 @@ impl State {
         let Some(c) = self.conns.get(&id) else { return };
         let peer = c.peer;
         let nets: Vec<Hash> = self.shared(peer).into_iter().filter(|n| c.nets.contains(n)).collect();
-        if nets.is_empty() || self.is_off(peer) { c.wire.send(Message::error("unauthorized", "not a member")); return self.drop_conn(id, "not a member") }
+        if nets.is_empty() || self.is_off(peer) {
+            c.wire.send(Message::error("unauthorized", "not a member"));
+            // Everything is compared, and it doesn't know us.
+            if nets.is_empty() { self.forget_promise(peer) }
+            return self.drop_conn(id, "not a member")
+        }
         let dialled = c.dialled;
         let c = self.conns.get_mut(&id).unwrap();
         c.nets = nets;
@@ -683,6 +721,16 @@ impl State {
         self.informed.insert(peer);
         if let Some(k) = self.store.known.get_mut(&peer) { k.promised = None }
         if dialled { self.seq += 1; let h = self.hello(); self.conns[&id].wire.send(h) }
+    }
+
+    /// A device let us in but never got our yes, so there's nothing to go back for.
+    fn forget_promise(&mut self, peer: Key) {
+        let Some(net) = self.promised(peer) else { return };
+        if let Some(k) = self.store.known.get_mut(&peer) { k.promised = None }
+        let me = self.me;
+        self.store.networks.retain(|n| n.id != net || n.view().knows(me));
+        self.save();
+        self.emit(Event::PairingFailed(PairError::Lost));
     }
 
     // ---- hello, and one connection per device
@@ -861,13 +909,22 @@ impl State {
         if content.len() as u64 > MAX_CLIP { return 0 }
         let now = sys::running();
         header.origin = self.me.to_string();
+        // What goes to one device alone isn't what was copied last: that stays what it was, here and for whoever asks.
+        let before = (!only.is_empty()).then(|| (self.order.clone(), self.held.take()));
         header.only = (!only.is_empty()).then(|| only.iter().map(Key::to_string).collect());
         header.stamp = self.order.copied(&header.id, &header.origin, sys::wall(), now);
         header.to = vec![];
         self.note(&header.id.clone());
+        // Copied during a pause it stays here, also when the pause is over. It is newer than what the others have all the same.
+        if self.mode == Mode::Paused {
+            if let Some((order, held)) = before { (self.order, self.held) = (order, held) } else { self.held = None }
+            self.save();
+            return 0
+        }
         let nets = self.store.networks.iter().filter(|n| n.view().role(self.me).is_some()).map(|n| n.id).collect();
         self.hold(Held { clip: Clip { header, content: Arc::new(content) }, nets, at: now, own: true });
         let sent = self.send_clip(None);
+        if let Some((order, held)) = before { let highest = self.order.highest; (self.order, self.held) = (order, held); self.order.learn(highest); }
         self.save();
         sent
     }
@@ -992,7 +1049,11 @@ impl State {
 
     fn accept(&mut self, tcp: tokio::net::TcpStream, from: SocketAddr) {
         let (tls, inner) = (self.tls.clone(), self.inner.clone());
-        tokio::spawn(async move { let _ = inner.send(Inner::Accepted(tls.accept(tcp).await, from)); });
+        let task = tokio::spawn(async move { let _ = inner.send(Inner::Accepted(tls.accept(tcp).await, from)); });
+        self.handshakes.retain(|h| !h.is_finished());
+        // Ours take a moment. Whoever only holds the line makes room.
+        if self.handshakes.len() >= MOST_HANDSHAKES { if let Some(h) = self.handshakes.pop_front() { h.abort() } }
+        self.handshakes.push_back(task.abort_handle());
     }
 
     fn inner(&mut self, i: Inner) {
@@ -1045,13 +1106,13 @@ impl State {
         if sys::running() < self.quiet_until {
             // We're about to sleep. Nothing may stay marked as under way.
             for d in self.dials.values_mut() { d.busy = false }
-            if matches!(whom, Whom::Pair(_)) { self.joining = false; self.emit(Event::PairingFailed(PairError::Lost)) }
+            if matches!(whom, Whom::Pair(_, a) if a == self.attempt && self.joining) { self.joining = false; self.emit(Event::PairingFailed(PairError::Lost)) }
             return
         }
         // Given up while the call was under way.
-        if matches!(whom, Whom::Pair(_)) && !self.joining { return }
+        if matches!(whom, Whom::Pair(_, a) if a != self.attempt || !self.joining) { return }
         match (whom, result) {
-            (Whom::Pair(p), Ok((s, e))) => {
+            (Whom::Pair(p, _), Ok((s, e))) => {
                 let (how, token, key) = *p;
                 let card = self.card(key);
                 let (pairing, first) = Pairing::join(how, self.me, key, token, card);
@@ -1060,7 +1121,7 @@ impl State {
                 let id = self.open(s, true, vec![], Phase::Pairing(Box::new(pairing)), e.kind == "overlay");
                 self.conns[&id].wire.send(first);
             }
-            (Whom::Pair(_), Err(_)) => { self.joining = false; self.emit(Event::PairingFailed(PairError::Unreachable)) }
+            (Whom::Pair(..), Err(_)) => { self.joining = false; self.emit(Event::PairingFailed(PairError::Unreachable)) }
             (Whom::Member(key), Ok((s, e))) => {
                 if let Some(d) = self.dials.get_mut(&key) { d.busy = false }
                 if self.up(key).is_some() { return }
@@ -1089,13 +1150,15 @@ impl State {
         let now = sys::running();
         let places: Vec<Endpoint> = f.addresses.iter().filter(|a| !matches!(a, IpAddr::V6(v) if v.segments()[0] & 0xffc0 == 0xfe80)).map(|a| endpoint(*a, f.port)).collect();
         let (key, tried) = self.found.get(&f.instance).map_or((None, 0), |(_, k, t)| (*k, *t));
+        // The same once more is no reason to call a device that said it sleeps: something else on the network may answer for it, and wake it up for us.
+        let is_news = self.found.get(&f.instance).is_none_or(|(old, _, _)| *old != f);
         self.found.insert(f.instance.clone(), (f.clone(), key, tried));
         if nets.is_empty() || places.is_empty() { return }
         if let Some(key) = key {
             let k = self.store.known.entry(key).or_default();
             for p in places { if !k.endpoints.contains(&p) { k.endpoints.insert(0, p); k.endpoints.truncate(8) } }
-            if let Some(d) = self.dials.get_mut(&key) { (d.asleep, d.wait) = (false, 0); d.next = d.next.min(now + 500) }
-        } else if now - tried > 5_000 || tried == 0 {
+            if let Some(d) = self.dials.get_mut(&key).filter(|_| is_news) { (d.asleep, d.wait) = (false, 0); d.next = d.next.min(now + 500) }
+        } else if tried == 0 || is_news && now - tried > 5_000 {
             self.found.get_mut(&f.instance).unwrap().2 = now;
             self.dial(Whom::Found(f.instance, nets), None, places);
         }
@@ -1124,18 +1187,13 @@ impl State {
             Message::Bye(r) => { let peer = self.conns[&id].peer; if r.reason == "sleep" && up { self.dials.entry(peer).or_default().asleep = true } self.drop_conn(id, "said goodbye") }
             Message::Error(e) if !up => {
                 let peer = self.conns[&id].peer;
-                // It never got our yes, so there's nothing to go back for.
-                if e.code == "unauthorized" { if let Some(net) = self.promised(peer) {
-                    if let Some(k) = self.store.known.get_mut(&peer) { k.promised = None }
-                    self.store.networks.retain(|n| n.id != net || n.len() > 0);
-                    self.save();
-                    self.emit(Event::PairingFailed(PairError::Lost));
-                } }
+                if e.code == "unauthorized" { self.forget_promise(peer) }
                 if e.code == "busy" { if let Some(d) = self.dials.get_mut(&peer) { d.next = sys::running() + 5_000 } }
                 self.drop_conn(id, &e.message)
             }
             Message::Error(e) if e.code == "gone" => self.refetch(id),
-            Message::Error(e) if e.code == "rejected" => self.emit(Event::Error(e.message)),
+            // Only an answer to our question. Anybody could write something here for the user to read.
+            Message::Error(e) if e.code == "rejected" => if sys::running() < self.asking_until && !self.is_limited(self.conns[&id].peer) { self.emit(Event::Refused(spoken(&e.message))) },
             Message::Pong(_) | Message::Error(_) => {}
             _ if !up => self.drop_conn(id, "not a member yet"),
             Message::Peers(p) => self.learn_addresses(id, p),
@@ -1147,7 +1205,9 @@ impl State {
             Message::AskClip(_) => { let key = self.conns[&id].peer; 
                 let private = self.held.as_ref().is_some_and(|h| h.clip.header.only.as_ref().is_some_and(|o| !o.contains(&key.to_string())));
                 if self.mode == Mode::Paused || private { self.conns[&id].wire.send(Message::error("rejected", if private { "nothing to give" } else { "paused" })) }
-                else if !self.is_limited(key) { self.give(key, true) } else if self.asked.insert(key) { self.emit(Event::Asked { key, name: self.name_of(key) }) } }
+                else if !self.is_limited(key) || self.given.get(&key).is_some_and(|t| sys::running() < *t) { self.give(key, true) }
+                // Somebody may have closed the question without an answer; it has given up by then.
+                else if self.asked.insert(key, sys::running()).is_none_or(|t| sys::running() - t > 60_000) { self.emit(Event::Asked { key, name: self.name_of(key) }) } }
             m @ (Message::FileOffer(_) | Message::FileAccept(_) | Message::FileChunk(..) | Message::FileEnd(_) | Message::FileProgress(_) | Message::FileDone(_) | Message::FileCancel(_)) => {
                 let key = self.conns[&id].peer;
                 let trusted = !self.is_limited(key);
@@ -1168,6 +1228,7 @@ impl State {
         self.asked.remove(&c.peer);
         if !matches!(c.phase, Phase::Up(_)) { if c.dialled { self.pause(c.peer) } return }
         if let Some(k) = self.store.known.get_mut(&c.peer) { k.seen = sys::wall() }
+        self.last_contact = self.last_contact.max(c.wire.heard.load(Ordering::Relaxed));
         if self.up(c.peer).is_none() { if let Some(f) = self.files.get_mut(&c.peer) { f.detached() } self.emit(Event::Changed) }
     }
 
@@ -1183,6 +1244,7 @@ impl State {
     fn woke(&mut self) {
         let now = sys::running();
         self.quiet_until = 0;
+        for c in self.conns.values().filter(|c| matches!(c.phase, Phase::Up(_))) { self.last_contact = self.last_contact.max(c.wire.heard.load(Ordering::Relaxed)) }
         // Two that slept would otherwise wait for each other.
         for d in self.dials.values_mut() { if d.asleep { (d.asleep, d.once) = (false, true) } (d.next, d.wait, d.busy) = (now, 0, false) }
         // Dead connections look alive after sleeping.
@@ -1203,7 +1265,7 @@ impl State {
                 _ => { if now - c.opened > 15_000 { self.drop_conn(id, "too slow") } }
             }
         }
-        if self.hold_until != 0 && now >= self.hold_until { self.hold_until = 0; if self.held.as_ref().is_some_and(|h| now - h.at < FRESH_MS) { self.send_clip(None); } }
+        if self.hold_until != 0 && now >= self.hold_until { self.hold_until = 0; let sent = if self.held.as_ref().is_some_and(|h| now - h.at < FRESH_MS) { self.send_clip(None) } else { 0 }; if let Some(r) = self.held_reply.take() { let _ = r.send(sent); } }
         if self.fetch.as_ref().is_some_and(|f| now.saturating_sub(f.asked) > 60_000) { self.fetch = None }
         if now % 5_000 < TICK.as_millis() as u64 {
             let a = sys::addresses();

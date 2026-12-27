@@ -97,7 +97,7 @@ public class WireTests
         // The disk is back.
         using var read = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cat", [pipe]) { RedirectStandardOutput = true })!;
         _ = read.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-        Assert.Contains("too much", (await ended.Task.WaitAsync(TimeSpan.FromSeconds(10))).Error);
+        Assert.Equal("failed", (await ended.Task.WaitAsync(TimeSpan.FromSeconds(10))).Error);
         wire.Close();
         theirs.Dispose();
     }

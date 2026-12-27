@@ -17,7 +17,13 @@ sealed record Copied(string Kind, string Mime, byte[] Data, bool IsSecret);
 
 /// <summary>Something for the clipboard: the same content in one or more formats, best first, and marks for other programs.</summary>
 /// <param name="Until">When it is too old for that, on <see cref="Clock.Running"/>.</param>
-sealed record Put(IReadOnlyList<(Format Format, byte[] Data)> Formats, long Until);
+sealed record Put(IReadOnlyList<(Format Format, byte[] Data)> Formats, long Until)
+{
+    /// <summary>How many changes of the clipboard there were when this was still the newest copy, see <see cref="IDesktop.Changes"/>. What a program has copied since is newer.</summary>
+    public long After { get; init; } = long.MaxValue;
+    /// <summary>Hears whether it got there.</summary>
+    public TaskCompletionSource<bool>? Written { get; init; }
+}
 
 /// <summary>What of the clipboard is read, and what is put there. Without Windows itself, so it can be tested anywhere.</summary>
 static class Board
@@ -133,23 +139,32 @@ enum Verdict { New, Echo, /** Automatic sending stops for a minute. */ Storm }
 /// forth. The same as in linux/crates/desktop/src/board.rs.</summary>
 sealed class Echo(Func<long> now)
 {
-    readonly Queue<(Hash Hash, long At)> _known = [];
+    /// What is on the clipboard now, in all the forms in which it may come back.
+    readonly List<Hash> _known = [];
+    long _knownAt;
     readonly Queue<long> _bounces = [];
     long _stoppedUntil = long.MinValue;
 
-    public void Received(string kind, byte[] data) => Know(ClipRules.EchoHash(kind, data));
-
-    void Know(Hash hash)
+    /// <summary>This is going to be there now. Only the last one counts: what was there before and is copied again is a new copy.</summary>
+    /// <param name="isUnsure">It isn't clear yet whether it gets there, so what was there before may still come back, too.</param>
+    public void Received(IEnumerable<(string Kind, byte[] Data)> forms, bool isUnsure = false)
     {
-        _known.Enqueue((hash, now()));
-        if (_known.Count > 8) _known.Dequeue();
+        Hash[] all = [.. forms.Select(f => ClipRules.EchoHash(f.Kind, f.Data)), .. isUnsure ? _known : []];
+        Know(all);
+    }
+
+    void Know(params Hash[] forms)
+    {
+        _known.Clear();
+        _known.AddRange(forms);
+        _knownAt = now();
     }
 
     public Verdict Check(Copied c)
     {
         var (hash, t) = (ClipRules.EchoHash(c.Kind, c.Data), now());
         if (t < _stoppedUntil) return Verdict.Echo;
-        if (!_known.Any(k => k.Hash == hash && t - k.At < 15_000)) { Know(hash); return Verdict.New; }
+        if (!_known.Contains(hash) || t - _knownAt >= 15_000) { Know(hash); return Verdict.New; }
         _bounces.Enqueue(t);
         while (_bounces.TryPeek(out var first) && t - first > 10_000) _bounces.Dequeue();
         if (_bounces.Count < 6) return Verdict.Echo;
@@ -164,15 +179,21 @@ sealed class Waiting(Func<long> now)
 {
     Put? _put;
     public bool IsLocked { get; set; }
+    /// <summary>A program has copied something, and nobody knows yet whether that is a new copy.</summary>
+    public bool IsUnsure { get; set; }
 
-    public void Add(Put p) => _put = p;
-    /// <summary>It is there, or something newer is.</summary>
-    public void Clear() => _put = null;
+    public void Add(Put p) { Clear(); _put = p; }
+    /// <summary>Something newer is there.</summary>
+    public void Clear() => Done(false);
+    /// <summary>It is there, or comes no more.</summary>
+    public void Done(bool isThere) { _put?.Written?.TrySetResult(isThere); _put = null; }
+    /// <summary>The change of this number was a new copy: whatever is older goes.</summary>
+    public void Copied(long change) { if (_put is { } p && p.After < change) Clear(); }
 
     /// <summary>What can be written now. Too old, and it is forgotten: whoever unlocks the computer an hour later doesn't expect it.</summary>
     public Put? Due()
     {
-        if (_put is { } p && now() > p.Until) _put = null;
-        return IsLocked ? null : _put;
+        if (_put is { } p && now() > p.Until) Clear();
+        return IsLocked || IsUnsure && _put?.After != long.MaxValue ? null : _put;
     }
 }

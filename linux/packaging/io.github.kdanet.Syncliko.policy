@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Syncliko</vendor>
+  <vendor_url>https://kdanet.github.io/syncliko/</vendor_url>
+  <action id="io.github.kdanet.Syncliko.manage">
+    <description>Add or remove a device</description>
+    <description xml:lang="ru">Добавить или удалить устройство</description>
+    <message>Confirm that it’s you who adds or removes a device in Syncliko</message>
+    <message xml:lang="ru">Подтвердите, что это вы добавляете или удаляете устройство в Syncliko</message>
+    <icon_name>io.github.kdanet.Syncliko</icon_name>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

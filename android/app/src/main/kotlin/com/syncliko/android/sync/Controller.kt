@@ -1481,8 +1481,8 @@ class Controller(private val context: Context) {
         }
     }
 
-    /** For a thumbnail. */
-    fun imageFile(item: HistoryItem): File? = historyStore.contentFile(item)
+    /** For a thumbnail, or to search the whole content. */
+    fun contentFile(item: HistoryItem): File? = historyStore.contentFile(item)
 
     /**
      * Copies a history entry back to the clipboard and to the other devices. [onResult] gets whether it's on the clipboard, and if

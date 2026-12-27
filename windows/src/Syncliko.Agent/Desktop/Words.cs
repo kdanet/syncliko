@@ -12,6 +12,7 @@ static class Words
     // The icon
     public static string Open => T("Open Syncliko", "Открыть Syncliko");
     public static string AddDevice => T("Add a device…", "Добавить устройство…");
+    public static string Recent => T("Recent copies…", "Недавние копии…");
     public static string Pause => T("Pause", "Приостановить");
     public static string Quit => T("Quit", "Выход");
     public static string Tip(bool paused, int connected) => "Syncliko: " + (paused ? T("paused", "пауза") : connected == 0 ? T("no device connected", "нет подключённых устройств") : $"{T("connected", "подключено")}: {connected}");
@@ -24,7 +25,10 @@ static class Words
     public static string Asks(string device) => T($"{device} asks for the clipboard", $"{device} просит буфер обмена");
     public static string AsksBody => T("It gets what you copied last.", "Он получит то, что вы скопировали последним.");
     public static string Give => T("Give", "Дать");
+    public static string TenMinutes => T("For 10 minutes", "На 10 минут");
     public static string No => T("No", "Нет");
+    public static string Copied => T("Copied", "Скопировано");
+    public static string PasteYourself => T("Press Ctrl+V to paste it. This program doesn’t let Syncliko do that.", "Чтобы вставить, нажмите Ctrl+V. Эта программа не разрешает сделать это Syncliko.");
     public static string ServerFile => T("A server wants to send a file", "Сервер хочет прислать файл");
     public static string Accept => T("Accept", "Принять");
     public static string FileReceived => T("File received", "Файл получен");
@@ -50,6 +54,9 @@ static class Words
         "cancelled" => T("cancelled", "отменено"),
         "interrupted" => T("interrupted", "прервано"),
         "noSpace" => T("no space left", "нет места на диске"),
+        "the folder can't be packed" => T("the folder can’t be packed", "не удалось упаковать папку"),
+        "the device was removed" => T("the device was removed", "устройство удалено"),
+        "the file changed" => T("the file changed on the way", "файл изменился во время передачи"),
         "the file arrived damaged" => T("it arrived damaged", "пришёл повреждённым"),
         "failed" => T("something went wrong", "что-то пошло не так"),
         _ => error ?? "",

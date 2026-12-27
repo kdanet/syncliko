@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use syncliko_protocol::crypto::{Hash, b64, random, sha256};
 use tokio::sync::mpsc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Found { pub instance: String, pub addresses: Vec<IpAddr>, pub port: u16, pub tags: Vec<String>, /** The device's name while it is open for pairing. */ pub pairing: Option<String>, pub key: Option<String> }
 
 pub struct Discovery { daemon: ServiceDaemon, instance: String, port: u16 }
@@ -26,7 +26,7 @@ impl Discovery {
                 if i.get_fullname() == own { continue }
                 let text = |k: &str| i.get_property_val_str(k).map(str::to_owned);
                 let f = Found {
-                    instance: i.get_fullname().trim_end_matches(TYPE).trim_end_matches('.').to_owned(), addresses: i.get_addresses().iter().map(|a| a.to_ip_addr()).collect(), port: i.get_port(),
+                    instance: i.get_fullname().trim_end_matches(TYPE).trim_end_matches('.').to_owned(), addresses: i.get_addresses().iter().map(|a| a.to_ip_addr()).collect::<std::collections::BTreeSet<_>>().into_iter().collect(), port: i.get_port(),
                     tags: text("t").unwrap_or_default().split(',').filter(|t| !t.is_empty()).map(str::to_owned).collect(),
                     pairing: text("p").filter(|p| p == "1").and_then(|_| text("n")), key: text("k"),
                 };

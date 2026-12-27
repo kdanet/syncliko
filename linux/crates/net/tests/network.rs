@@ -111,10 +111,10 @@ async fn a_server_gets_nothing_by_itself() {
     mac.sees(1).await; vps.sees(1).await;
     assert!(vps.node.status().await.limited);
     assert_eq!(mac.copy("секрет").await, 0);
-    assert!(vps.node.ask().await);
+    assert_eq!(vps.node.ask().await, 1);
     let key = mac.wait("the question", |e| match e { Event::Asked { key, name } if name == "vps-1" => Some(*key), _ => None }).await;
     assert!(vps.node.current().await.is_none());
-    mac.node.give(key, true);
+    mac.node.give(key, true, 0);
     vps.gets("секрет").await;
     vps.copy("вывод команды").await;
     mac.wait("an offer", |e| match e { Event::Offered { clip, from } if clip.text() == Some("вывод команды") && from == "vps-1" => Some(()), _ => None }).await;
@@ -234,8 +234,8 @@ async fn a_paused_device_does_not_answer_and_a_refused_file_stays_away() {
     a.copy("раз").await; b.gets("раз").await;
     a.node.set_mode(Mode::Paused);
     b.until("paused", |s| s.devices.iter().any(|d| d.link == Link::Paused)).await;
-    assert!(b.node.ask().await);
-    b.wait("a refusal", |e| matches!(e, Event::Error(m) if m == "paused").then_some(())).await;
+    assert_eq!(b.node.ask().await, 1);
+    b.wait("a refusal", |e| matches!(e, Event::Refused(m) if m == "paused").then_some(())).await;
     a.node.set_mode(Mode::Auto);
 
     let path = a.dir.path().join("big.bin");
@@ -248,4 +248,83 @@ async fn a_paused_device_does_not_answer_and_a_refused_file_stays_away() {
     a.node.switch(b.node.key, true);
     a.wait("the refusal", |e| match e { Event::File(Transfer { state: FileState::Failed(_), .. }) => Some(()), Event::File(Transfer { state: FileState::Done(_), .. }) => panic!("it came all the same"), _ => None }).await;
     assert!(std::fs::read_dir(b.dir.path().join("received")).unwrap().next().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_copied_during_a_pause_stays_here() {
+    let (mut a, mut b) = (device("A").await, device("B").await);
+    pair(&mut a, &mut b).await;
+    a.sees(1).await; b.sees(1).await;
+    a.copy("раз").await; b.gets("раз").await;
+    a.node.set_mode(Mode::Paused);
+    assert_eq!(a.copy("пароль").await, 0);
+    a.node.set_mode(Mode::Auto);
+    // Neither to somebody who comes back nor to somebody who asks
+    b.node.switch(a.node.key, false); b.sees(0).await;
+    b.node.switch(a.node.key, true); b.sees(1).await;
+    b.until("in sync", |s| s.devices.iter().any(|d| matches!(d.link, Link::Connected { .. }))).await;
+    assert_eq!(b.node.ask().await, 1);
+    b.wait("a refusal", |e| match e { Event::Refused(_) => Some(()), Event::Clip { clip, .. } => panic!("got {:?}", clip.text()), _ => None }).await;
+    a.copy("два").await; b.gets("два").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_may_ask_for_a_while() {
+    let (mut mac, mut vps) = (device("Mac").await, start("vps-1", true).await);
+    pair(&mut mac, &mut vps).await;
+    mac.sees(1).await; vps.sees(1).await;
+    mac.copy("раз").await;
+    vps.node.ask().await;
+    let key = mac.wait("the question", |e| match e { Event::Asked { key, .. } => Some(*key), _ => None }).await;
+    mac.node.give(key, true, 10);
+    vps.gets("раз").await;
+    mac.copy("два").await;
+    vps.node.ask().await;
+    vps.gets("два").await;
+    // Saying no ends it
+    mac.node.give(key, false, 0);
+    vps.wait("a refusal", |e| matches!(e, Event::Refused(_)).then_some(())).await;
+    vps.node.ask().await;
+    mac.wait("a question", |e| matches!(e, Event::Asked { .. }).then_some(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_was_put_out_can_put_out_the_thief() {
+    let (mut a, mut b, mut thief) = (device("A").await, device("B").await, device("Thief").await);
+    pair(&mut b, &mut a).await;
+    a.sees(1).await; b.sees(1).await;
+    pair(&mut thief, &mut a).await; // A calls both, so it can tell them where the other is
+    for t in [&a, &b, &thief] { t.sees(2).await }
+    thief.node.remove(BTreeSet::from([b.node.key])).await.unwrap();
+    b.wait("the news", |e| matches!(e, Event::Removed { .. }).then_some(())).await;
+    b.node.remove(BTreeSet::from([thief.node.key])).await.unwrap();
+    // But not from a network it left by itself
+    a.sees(1).await;
+    a.node.leave().await.unwrap();
+    assert!(a.node.remove(BTreeSet::from([thief.node.key])).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_for_a_removed_device_ends() {
+    let (mut a, mut b) = (device("A").await, device("B").await);
+    pair(&mut a, &mut b).await;
+    a.sees(1).await; b.sees(1).await;
+    a.node.switch(b.node.key, false); a.sees(0).await;
+    let path = a.dir.path().join("x.bin");
+    std::fs::write(&path, b"x").unwrap();
+    let id = a.node.send_file(b.node.key, path.clone()).await;
+    a.node.remove(BTreeSet::from([b.node.key])).await.unwrap();
+    let t = a.wait("the end", |e| match e { Event::File(t) if matches!(t.state, FileState::Failed(_)) => Some(t.clone()), _ => None }).await;
+    assert_eq!((t.id, t.source), (id, Some(path)));
+}
+
+/// Anybody can open connections and say nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_callers_do_not_keep_others_out() {
+    let (mut a, mut b) = (device("A").await, device("B").await);
+    let mut silent = vec![];
+    for _ in 0..100 { silent.push(tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, a.node.port)).await.unwrap()) }
+    pair(&mut a, &mut b).await;
+    a.sees(1).await;
+    drop(silent);
 }
